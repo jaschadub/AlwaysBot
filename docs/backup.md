@@ -24,6 +24,7 @@ open, so it is done with the app closed.
 | Memory: facts, the journal, the conversation | `memory.db` |
 | Sheets on the [canvas](canvas.md) and its look | `canvas.json` |
 | [Items](canvas-items.md) you made for the canvas | `items/` |
+| [Logs and kanban boards](canvas-items.md#quick-log) you made there | `lists/` |
 | Reminders waiting | `reminders.json` |
 | [Home Assistant's](home.md) address and the devices you picked | `home.json` |
 | When the last morning brief came | `brief.json` |

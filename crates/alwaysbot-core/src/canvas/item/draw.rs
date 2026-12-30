@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::data::{self, Record};
+use super::live::{self, Found, Lane, Light};
 use super::{How, Item, Kind, Piece, Size, MAX_SHOWN};
 use crate::canvas::cut;
 use crate::canvas::feeds::{cell, heading, line, spaced, when};
@@ -44,6 +45,9 @@ pub enum Drawn {
         change: Option<f64>,
         detail: String,
         trend: Vec<f64>,
+        /// The user has an alert on it, and it is past its limit.
+        #[serde(default)]
+        alert: bool,
     },
     Dial {
         /// From 0 to 1; more than 1 when it is past the limit.
@@ -83,6 +87,45 @@ pub enum Drawn {
         /// The date in words.
         date: String,
     },
+    /// Tabs and a search box, over the pieces they are for.
+    Finder {
+        tabs: Vec<String>,
+        /// The one that is picked; empty for all.
+        tab: String,
+        search: bool,
+        text: String,
+        /// How many records are left.
+        found: usize,
+    },
+    Log {
+        /// Which of the item's pieces it is.
+        at: usize,
+        taps: Vec<String>,
+        hint: String,
+        total: String,
+        detail: String,
+        /// How much of the day's goal is reached.
+        share: Option<f64>,
+        /// The newest entry, in words.
+        last: String,
+    },
+    Button {
+        at: usize,
+        label: String,
+        /// What it really does.
+        detail: String,
+    },
+    Kanban {
+        at: usize,
+        /// The cards are in a list of the user's own; else a moved card
+        /// moves only here.
+        own: bool,
+        source: String,
+        lanes: Vec<Lane>,
+    },
+    Status {
+        items: Vec<Light>,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -104,6 +147,8 @@ pub struct Line {
     pub value: String,
     pub change: Option<f64>,
     pub trend: Vec<f64>,
+    #[serde(default)]
+    pub alert: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -163,6 +208,7 @@ impl Drawn {
                 change,
                 detail,
                 trend,
+                ..
             } => {
                 few(trend.len(), MAX_TREND)?;
                 trend.iter().chain(change).try_for_each(fine)?;
@@ -207,6 +253,43 @@ impl Drawn {
                 days.iter().try_for_each(fine)
             }
             Drawn::Countdown { title, date, .. } => words(&[title, date]),
+            Drawn::Finder {
+                tabs, tab, text, ..
+            } => {
+                few(tabs.len(), MAX_SHOWN)?;
+                tabs.iter().chain([tab, text]).try_for_each(|t| words(&[t]))
+            }
+            Drawn::Log {
+                taps,
+                hint,
+                total,
+                detail,
+                share,
+                last,
+                ..
+            } => {
+                few(taps.len(), MAX_SHOWN)?;
+                share.iter().try_for_each(fine)?;
+                let rest = [hint, total, detail, last];
+                taps.iter().chain(rest).try_for_each(|t| words(&[t]))
+            }
+            Drawn::Button { label, detail, .. } => words(&[label, detail]),
+            Drawn::Kanban { source, lanes, .. } => {
+                few(lanes.len(), MAX_SHOWN)?;
+                words(&[source])?;
+                lanes.iter().try_for_each(|lane| {
+                    few(lane.cards.len(), MAX_SHOWN)?;
+                    words(&[&lane.name])?;
+                    let mut cards = lane.cards.iter();
+                    cards.try_for_each(|c| words(&[&c.key, &c.title, &c.detail, &c.value]))
+                })
+            }
+            Drawn::Status { items } => {
+                few(items.len(), MAX_SHOWN)?;
+                items
+                    .iter()
+                    .try_for_each(|l| words(&[&l.label, &l.state, &l.detail]))
+            }
         }
     }
 
@@ -269,6 +352,24 @@ impl Drawn {
                 })
                 .collect(),
             Drawn::Countdown { title, date, .. } => vec![entry(title, &[date])],
+            Drawn::Finder { .. } | Drawn::Button { .. } => Vec::new(),
+            Drawn::Log {
+                total,
+                detail,
+                last,
+                ..
+            } => vec![entry(total, &[detail, last])],
+            Drawn::Kanban { lanes, .. } => lanes
+                .iter()
+                .flat_map(|lane| {
+                    let cards = lane.cards.iter();
+                    cards.map(|c| entry(&c.title, &[&lane.name, &c.detail, &c.value]))
+                })
+                .collect(),
+            Drawn::Status { items } => items
+                .iter()
+                .map(|l| entry(&l.label, &[&l.state, &l.detail]))
+                .collect(),
         }
     }
 }
@@ -590,6 +691,7 @@ fn filled(mut piece: Piece, fields: &[String], roles: &Roles) -> Piece {
         }
         _ => {}
     }
+    piece.by = find(&piece.by);
     if matches!(kind, Kind::Dial | Kind::Budget) {
         take(&mut piece.limit, some(&roles.limit));
     }
@@ -603,6 +705,8 @@ fn filled(mut piece: Piece, fields: &[String], roles: &Roles) -> Piece {
             | Kind::Budget
             | Kind::Converter
             | Kind::Countdown
+            | Kind::Kanban
+            | Kind::Status
     );
     if titled {
         // A name somebody gave wrongly is not worth less than none.
@@ -613,11 +717,13 @@ fn filled(mut piece: Piece, fields: &[String], roles: &Roles) -> Piece {
         let text = roles.title.clone().or_else(|| roles.words.first().cloned());
         detail.extend(text);
     }
-    if matches!(kind, Kind::Pictures | Kind::Cards | Kind::Timeline)
-        && detail.is_empty()
+    if matches!(
+        kind,
+        Kind::Pictures | Kind::Cards | Kind::Timeline | Kind::Kanban | Kind::Status
+    ) && detail.is_empty()
         && piece.detail.is_empty()
     {
-        let used = [&piece.title, &piece.value];
+        let used = [&piece.title, &piece.value, &piece.by];
         let more = roles.words.iter().filter(|name| !used.contains(name));
         detail.extend(more.take(2).cloned());
     }
@@ -654,53 +760,186 @@ fn is_whole(piece: &Piece) -> bool {
         Kind::Calendar | Kind::Countdown => has(&[&piece.when]),
         Kind::Facts => true,
         Kind::Quote => has(&[&piece.detail]),
+        Kind::Log | Kind::Kanban => true,
+        Kind::Button => piece.run.is_some(),
+        Kind::Status => has(&[&piece.title, &piece.value]),
     }
 }
 
+/// Fills in what only the records themselves can tell.
+fn looked_up(mut piece: Piece, records: &[Record], fields: &[String]) -> Piece {
+    match piece.kind {
+        Kind::Kanban if piece.by.is_empty() => {
+            piece.by = live::lane_field(records, fields, &piece.title).unwrap_or_default();
+        }
+        Kind::Status if piece.value.is_empty() => {
+            piece.value = live::state_field(records, fields).unwrap_or_default();
+        }
+        _ => {}
+    }
+    piece
+}
+
 /// The recipe's pieces with their names matched to the data, or ones that
-/// suit it. Also the names that fit nothing.
+/// suit it. Also the names that fit nothing. Only of the first source.
 pub fn fitted(item: &Item, records: &[Record]) -> (Vec<Piece>, Vec<String>) {
     let fields = data::fields(records);
-    let roles = roles(records, &fields);
-    let unknown = item
-        .pieces
-        .iter()
+    let of_first = || item.pieces.iter().filter(|piece| !piece.second);
+    let unknown = of_first()
+        .filter(|piece| !matches!(piece.kind, Kind::Log | Kind::Button))
         .flat_map(Piece::fields)
         .filter(|name| *name != NOTHING && data::field(&fields, name).is_none())
         .map(str::to_string)
         .collect();
-    let mut pieces: Vec<Piece> = item
-        .pieces
-        .iter()
-        .map(|piece| filled(piece.clone(), &fields, &roles))
-        .filter(is_whole)
-        .collect();
-    if pieces.is_empty() {
+    let mut pieces = whole(of_first().cloned().enumerate(), records)
+        .into_iter()
+        .map(|(_, piece)| piece)
+        .collect::<Vec<_>>();
+    if pieces.is_empty() && item.second.is_none() {
         pieces = design(records);
     }
     (pieces, unknown)
 }
 
+/// The pieces that have what they need, matched to the records they show.
+fn whole(pieces: impl Iterator<Item = (usize, Piece)>, records: &[Record]) -> Vec<(usize, Piece)> {
+    let fields = data::fields(records);
+    let roles = roles(records, &fields);
+    pieces
+        .map(|(at, piece)| {
+            let piece = looked_up(filled_by(piece, records, &fields), records, &fields);
+            (at, filled(piece, &fields, &roles))
+        })
+        .filter(|(_, piece)| is_whole(piece))
+        .collect()
+}
+
+/// A board's columns and a light's state are found before other words are
+/// given out as details.
+fn filled_by(mut piece: Piece, records: &[Record], fields: &[String]) -> Piece {
+    piece.by = data::field(fields, &piece.by).unwrap_or_default();
+    if piece.kind == Kind::Status {
+        piece.value = data::field(fields, &piece.value).unwrap_or_default();
+    }
+    looked_up(piece, records, fields)
+}
+
 // --- Drawing -----------------------------------------------------------------------
+
+/// What there is to draw an item from.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Seen<'a> {
+    pub answer: Option<&'a Value>,
+    /// What the second source answered, or why it did not.
+    pub second: Option<Result<&'a Value, &'a str>>,
+    pub found: Option<&'a Found>,
+    pub alerts: &'a [Marked],
+}
+
+/// A value an alert is on that is past its limit: its field, and the name
+/// of its record when there are several.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Marked {
+    pub field: String,
+    pub name: String,
+}
 
 /// The sheet's parts for what the source answered.
 pub fn draw(item: &Item, answer: &Value, now: DateTime<Local>) -> Vec<(String, Slot)> {
-    let mut records = data::records(answer, &item.list);
-    sort(&mut records, &item.sort);
-    records.truncate(match item.show {
-        0 => MAX_SHOWN,
-        n => n.min(MAX_SHOWN),
-    });
-    sort(&mut records, &item.order);
-    if records.is_empty() {
-        let text = "Nothing right now.".to_string();
-        return vec![(item.name.clone(), Slot::Text { text })];
+    let seen = Seen {
+        answer: Some(answer),
+        ..Seen::default()
+    };
+    draw_all(item, seen, now)
+}
+
+/// The records a source gave, and the ones of them that are shown.
+fn chosen(
+    mut records: Vec<Record>,
+    (by, order, show): (&str, &str, usize),
+) -> (Vec<Record>, Vec<Record>) {
+    sort(&mut records, by);
+    let mut shown: Vec<Record> = records
+        .iter()
+        .take(if show == 0 {
+            MAX_SHOWN
+        } else {
+            show.min(MAX_SHOWN)
+        })
+        .cloned()
+        .collect();
+    sort(&mut shown, order);
+    // What adds up counts all of them, unless the user asked for a few.
+    let all = if show == 0 { records } else { shown.clone() };
+    (shown, all)
+}
+
+/// Whether a piece is made of all the records at once.
+fn adds_up(piece: &Piece) -> bool {
+    match piece.kind {
+        Kind::Number => piece.how != How::First,
+        Kind::Bars | Kind::Pie | Kind::Line | Kind::Budget | Kind::Calendar => true,
+        Kind::Log | Kind::Kanban => true,
+        _ => false,
     }
-    let (pieces, _) = fitted(item, &records);
+}
+
+pub fn draw_all(item: &Item, seen: Seen, now: DateTime<Local>) -> Vec<(String, Slot)> {
+    let none = Value::Null;
+    let mut records = data::records(seen.answer.unwrap_or(&none), &item.list);
+    let had = !records.is_empty();
+    // A column stays while the search leaves it empty.
+    let lanes: Vec<(usize, Vec<String>)> = item
+        .pieces
+        .iter()
+        .enumerate()
+        .filter(|(_, piece)| piece.kind == Kind::Kanban && !piece.second)
+        .map(|(at, piece)| {
+            let piece = filled_by(piece.clone(), &records, &data::fields(&records));
+            (at, live::lanes(item, &piece, &records, now))
+        })
+        .collect();
+    let usual = Found::default();
+    let finder = live::find(item, &mut records, seen.found.unwrap_or(&usual), now);
+    let first = chosen(records, (&item.sort, &item.order, item.show));
+    let second = match (&item.second, seen.second) {
+        (Some(second), Some(Ok(answer))) => Some(chosen(
+            data::records(answer, &second.list),
+            (&second.sort, "", second.show),
+        )),
+        _ => None,
+    };
+    let of = |on_second: bool| {
+        let all = item.pieces.iter().cloned().enumerate();
+        all.filter(move |(_, piece)| piece.second == on_second)
+    };
+    let mut pieces = whole(of(false), &first.0);
+    match &second {
+        Some((shown, _)) => pieces.extend(whole(of(true), shown)),
+        None => pieces.extend(of(true)),
+    }
+    pieces.sort_by_key(|(at, _)| *at);
+    if pieces.is_empty() {
+        pieces = design(&first.0).into_iter().enumerate().collect();
+    }
     let mut parts = Vec::new();
-    for piece in &pieces {
+    if let Some(finder) = finder {
+        parts.push((String::new(), Slot::Piece { piece: finder }));
+    }
+    let stands = item.pieces.iter().any(|piece| piece.kind.stands_alone());
+    if first.0.is_empty() && (had || !stands) {
+        let text = match had {
+            true => "Nothing here fits that.",
+            false => "Nothing right now.",
+        };
+        let text = text.to_string();
+        parts.push((item.name.clone(), Slot::Text { text }));
+    }
+    let single = pieces.len() == 1;
+    for (at, piece) in &pieces {
         let label = match piece.label.trim() {
-            "" if pieces.len() == 1 => item.name.clone(),
+            "" if piece.kind == Kind::Button => "Button".to_string(),
+            "" if single => item.name.clone(),
             "" => usual_label(piece),
             label => label.to_string(),
         };
@@ -710,13 +949,79 @@ pub fn draw(item: &Item, answer: &Value, now: DateTime<Local>) -> Vec<(String, S
             (Kind::Bars | Kind::Pie, money) => format!("{label} ({money})"),
             _ => label,
         };
-        parts.extend(one(piece, &records, now).map(|slot| (label, slot)));
+        let (shown, all) = match (&second, piece.second) {
+            (Some(second), true) => second,
+            (None, true) => {
+                let text = match seen.second {
+                    Some(Err(why)) => why.to_string(),
+                    _ => "One moment…".to_string(),
+                };
+                parts.push((label, Slot::Text { text }));
+                continue;
+            }
+            _ => &first,
+        };
+        let records = if adds_up(piece) { all } else { shown };
+        let slot = match piece.kind {
+            Kind::Log => Some(live::log(piece, *at, records, now)),
+            Kind::Kanban if !had || !records.is_empty() => {
+                let mut piece = piece.clone();
+                if let Some((_, all)) = lanes.iter().find(|(n, _)| n == at) {
+                    piece.lanes.clone_from(all);
+                }
+                Some(live::kanban(item, &piece, *at, records, now))
+            }
+            Kind::Kanban => None,
+            Kind::Button => piece.run.as_ref().map(|run| Drawn::Button {
+                at: *at,
+                label: match piece.label.trim() {
+                    "" => cut(&crate::canvas::feeds::capital(&run.says()), 60),
+                    label => label.to_string(),
+                },
+                detail: run.says(),
+            }),
+            _ => {
+                let slot = one(piece, records, now);
+                parts.extend(slot.map(|slot| (label, marked(slot, piece, records, seen, now))));
+                continue;
+            }
+        };
+        parts.extend(slot.map(|piece| (label, Slot::Piece { piece })));
     }
     if parts.is_empty() {
         let text = "The data has nothing these pieces can show.".to_string();
         parts.push((item.name.clone(), Slot::Text { text }));
     }
     parts
+}
+
+/// Marks the values that an alert is on.
+fn marked(
+    mut slot: Slot,
+    piece: &Piece,
+    records: &[Record],
+    seen: Seen,
+    now: DateTime<Local>,
+) -> Slot {
+    let on = |name: &str| {
+        let mut alerts = seen.alerts.iter();
+        alerts.any(|a| a.field == piece.value && (a.name.is_empty() || a.name == name))
+    };
+    match &mut slot {
+        Slot::Piece {
+            piece: Drawn::Cards { items, .. },
+        } => items
+            .iter_mut()
+            .for_each(|line| line.alert = on(&line.title)),
+        Slot::Piece {
+            piece: Drawn::Number { alert, .. },
+        } => {
+            let name = records.first().map(|r| words(r, &piece.title, now));
+            *alert = on(&name.unwrap_or_default());
+        }
+        _ => {}
+    }
+    slot
 }
 
 fn usual_label(piece: &Piece) -> String {
@@ -729,6 +1034,8 @@ fn usual_label(piece: &Piece) -> String {
         (Kind::Number, How::Lowest) => format!("Lowest {}", name(&piece.value).to_lowercase()),
         (Kind::Number | Kind::Dial | Kind::Bars | Kind::Pie, _) => name(&piece.value),
         (Kind::Line, _) if !piece.value.is_empty() => name(&piece.value),
+        // These say themselves what they are.
+        (Kind::Log | Kind::Button | Kind::Kanban | Kind::Status, _) => String::new(),
         (kind, _) => crate::canvas::feeds::capital(kind.name()),
     }
 }
@@ -769,7 +1076,7 @@ fn sort(records: &mut [Record], by: &str) {
 }
 
 /// What a record has at `name`, in words.
-fn words(record: &Record, name: &str, now: DateTime<Local>) -> String {
+pub(super) fn words(record: &Record, name: &str, now: DateTime<Local>) -> String {
     let Some(value) = data::at(record, name) else {
         return String::new();
     };
@@ -795,7 +1102,7 @@ fn day(at: DateTime<Local>, now: DateTime<Local>) -> String {
     at.format(form).to_string()
 }
 
-fn details(record: &Record, names: &str, now: DateTime<Local>) -> String {
+pub(super) fn details(record: &Record, names: &str, now: DateTime<Local>) -> String {
     let said: Vec<String> = names
         .split(',')
         .filter(|name| !name.is_empty())
@@ -821,7 +1128,7 @@ fn money<'a>(piece: &'a Piece, record: &'a Record) -> &'a str {
 }
 
 /// A record's value as it is shown.
-fn value(piece: &Piece, record: &Record, now: DateTime<Local>) -> String {
+pub(super) fn value(piece: &Piece, record: &Record, now: DateTime<Local>) -> String {
     let Some(found) = data::at(record, &piece.value) else {
         return String::new();
     };
@@ -915,6 +1222,7 @@ fn one(piece: &Piece, records: &[Record], now: DateTime<Local>) -> Option<Slot> 
                     value: value(piece, record, now),
                     change: amount(record, &piece.change),
                     trend: trend(record, &piece.trend),
+                    alert: false,
                 })
                 .collect(),
         },
@@ -1067,6 +1375,9 @@ fn one(piece: &Piece, records: &[Record], now: DateTime<Local>) -> Option<Slot> 
                 .collect();
             return (!items.is_empty()).then_some(Slot::Rows { items });
         }
+        Kind::Status => live::status(piece, records, now),
+        // Drawn before, also without records.
+        Kind::Log | Kind::Button | Kind::Kanban => return None,
         Kind::Quote => {
             let texts = piece.detail.split(',').filter_map(|name| {
                 let text = data::at(first, name)?.as_str()?;
@@ -1089,6 +1400,7 @@ fn number(piece: &Piece, records: &[Record], now: DateTime<Local>) -> Option<Dra
             change: None,
             detail: details(first, &piece.detail, now),
             trend: Vec::new(),
+            alert: false,
         });
     }
     if piece.how == How::First {
@@ -1097,6 +1409,7 @@ fn number(piece: &Piece, records: &[Record], now: DateTime<Local>) -> Option<Dra
             change: amount(first, &piece.change),
             detail: details(first, &piece.detail, now),
             trend: trend(first, &piece.trend),
+            alert: false,
         });
     }
     // Sums of dollars and euros mean nothing.
@@ -1136,6 +1449,7 @@ fn number(piece: &Piece, records: &[Record], now: DateTime<Local>) -> Option<Dra
         change,
         detail: String::new(),
         trend: Vec::new(),
+        alert: false,
     })
 }
 
@@ -1158,6 +1472,21 @@ fn chart(piece: &Piece, records: &[Record], now: DateTime<Local>) -> Option<Slot
     let dollars = money(piece, records.first()?) == "USD";
     for point in &mut points {
         point.value = (point.value * 100.0).round() / 100.0;
+    }
+    // Days stand in order, the newest ones when there are too many.
+    let by_day = |record: &Record| {
+        let (at, timed) = data::moment(data::at(record, &piece.title)?)?;
+        (!timed).then_some(at)
+    };
+    let days: Option<Vec<DateTime<Local>>> = records.iter().map(by_day).collect();
+    if let Some(mut days) = days {
+        days.sort();
+        let place = |label: &str| {
+            let mut all = days.iter();
+            all.position(|at| cut(&day(*at, now), MAX_ROW_LABEL) == label)
+        };
+        points.sort_by_key(|point| place(&point.label));
+        points.drain(..points.len().saturating_sub(MAX_SLICES));
     }
     points.truncate(MAX_SLICES);
     (!points.is_empty()).then_some(Slot::Chart {
@@ -1204,6 +1533,7 @@ fn budget(piece: &Piece, records: &[Record], now: DateTime<Local>) -> Option<Dra
             },
         }
     };
+    lines.truncate(MAX_SHOWN);
     let whole = lines
         .iter()
         .fold((0.0, 0.0), |(a, b), (_, s, l)| (a + s, b + l));

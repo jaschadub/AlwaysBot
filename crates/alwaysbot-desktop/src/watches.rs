@@ -14,10 +14,12 @@ use std::time::Duration;
 
 use alwaysbot_brain::watch::{self as calls, Bridge, Caller, MailTools};
 use alwaysbot_core::activity::{self, AllowedBy, Entry, Kind};
+use alwaysbot_core::canvas::item::Source;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::reach::Reach;
 use alwaysbot_core::watches::{self, Alert, Person, Upcoming, Watch, WatchKind, Watches};
 use chrono::TimeZone;
+use serde_json::Value;
 
 /// How often the clock looks for due watches.
 const LOOK_EVERY: Duration = Duration::from_secs(30);
@@ -38,6 +40,9 @@ pub fn file(paths: &Paths) -> PathBuf {
 /// Reads the calendar's coming events, for calendar watches.
 pub type ReadCalendar<'a> = &'a dyn Fn() -> Result<Vec<Upcoming>, String>;
 
+/// Asks the source of a watched number.
+pub type ReadNumbers<'a> = &'a dyn Fn(&Source) -> Result<Value, String>;
+
 /// Looks at every due watch once, notes what it saw and returns what is
 /// new: tools are called, the calendar is read, and calendar events whose
 /// warning is due now are announced. The file is not held while the tools
@@ -47,6 +52,7 @@ pub fn look_once(
     paths: &Paths,
     caller: &dyn Caller,
     calendar: ReadCalendar,
+    numbers: ReadNumbers,
     now: i64,
     at: &str,
 ) -> Looked {
@@ -61,9 +67,18 @@ pub fn look_once(
     if due.is_empty() && !starting {
         return Looked::default();
     }
+    // Each source once, however many limits are on it.
+    let mut answers: Vec<(&Source, Result<Value, String>)> = Vec::new();
+    for watch in &due {
+        if let WatchKind::Number { source, .. } = &watch.kind {
+            if !answers.iter().any(|(known, _)| *known == source.as_ref()) {
+                answers.push((source, numbers(source)));
+            }
+        }
+    }
     let results: Vec<(u64, Result<Vec<watches::Item>, String>)> = due
         .iter()
-        .filter(|w| !is_calendar(w))
+        .filter(|w| matches!(w.kind, WatchKind::Mail { .. } | WatchKind::Tool))
         .map(|watch| (watch.id, calls::look(caller, watch)))
         .collect();
     let read = due.iter().any(|w| is_calendar(w)).then(calendar);
@@ -86,6 +101,21 @@ pub fn look_once(
                     let fresh = watch.take(&items, now);
                     looked.alerts.extend(watches::alerts(watch, &fresh, at));
                 }
+                Err(why) => failed(watch, &why, &mut looked),
+            }
+        }
+        for watch in saved.watches.iter_mut().filter(|w| w.due(now)) {
+            let WatchKind::Number { source, .. } = &watch.kind else {
+                continue;
+            };
+            let answer = answers.iter().find(|(known, _)| *known == source.as_ref());
+            let measured = match answer {
+                Some((_, Ok(answer))) => watch.measure(answer, now, at),
+                Some((_, Err(why))) => Err(why.clone()),
+                None => continue,
+            };
+            match measured {
+                Ok(alert) => looked.alerts.extend(alert),
                 Err(why) => failed(watch, &why, &mut looked),
             }
         }
@@ -139,6 +169,7 @@ pub fn watch(tell: impl Fn(crate::engine::Command) + Send + 'static) {
                     &paths,
                     &Bridge::new(&paths.home),
                     &read,
+                    &|source| alwaysbot_brain::items::fetch(&paths, source).map_err(|t| t.why),
                     now.timestamp(),
                     &at,
                 );
@@ -330,22 +361,55 @@ pub enum Settled {
     Again(String),
 }
 
-/// Saves `watch` and says so in a sentence. Records it in the activity log.
+/// Saves `watch` and records it in the activity log.
+pub fn add(paths: &Paths, watch: Watch) -> Result<Watch, String> {
+    let watch = Watches::update(&file(paths), |saved| saved.add(watch))
+        .map_err(|e| format!("I couldn't save the watch: {e}"))?
+        .map_err(|why| capitalized(&why))?;
+    activity::record(
+        paths,
+        Entry::new(Kind::Watch, "started a watch")
+            .target(watch.label.clone())
+            .allowed_by(AllowedBy::YouAsked)
+            .reach(Reach::ThisComputer),
+    );
+    Ok(watch)
+}
+
+/// Stops the watch numbered `id` inside the file.
+pub fn drop_one(paths: &Paths, id: u64) -> Result<(), String> {
+    let label = Watches::update(&file(paths), |saved| {
+        let at = saved.watches.iter().position(|w| w.id == id)?;
+        Some(saved.watches.remove(at).label)
+    });
+    if let Some(label) = label.map_err(|e| format!("I couldn't change the watches: {e}"))? {
+        activity::record(
+            paths,
+            Entry::new(Kind::Watch, "stopped a watch")
+                .target(label)
+                .allowed_by(AllowedBy::YouAsked)
+                .reach(Reach::ThisComputer),
+        );
+    }
+    Ok(())
+}
+
+/// Saves `watch` and says so in a sentence.
 pub fn save(paths: &Paths, watch: Watch) -> String {
-    match Watches::update(&file(paths), |saved| saved.add(watch)) {
-        Ok(Ok(watch)) => {
-            activity::record(
-                paths,
-                Entry::new(Kind::Watch, "started a watch")
-                    .target(watch.label.clone())
-                    .allowed_by(AllowedBy::YouAsked)
-                    .reach(Reach::ThisComputer),
-            );
+    match add(paths, watch) {
+        Ok(watch) => {
             let loud = if watch.out_loud { " out loud" } else { "" };
             match (&watch.kind, watch.sender()) {
                 (WatchKind::Calendar { lead_minutes }, _) => format!(
                     "Okay. I'll tell you{loud} {lead_minutes} minutes before each event on \
                      your calendar."
+                ),
+                (WatchKind::Number { source, .. }, _) => format!(
+                    "Okay. I'll tell you{loud} when {} goes {}. I look at {} every {} minutes.",
+                    said_of(&watch.label).0,
+                    said_of(&watch.label).1,
+                    source.who(),
+                    watch.every_minutes
                 ),
                 (_, Some(sender)) => format!(
                     "Okay. I'll tell you{loud} when mail comes from {sender}. I look every {} \
@@ -358,8 +422,7 @@ pub fn save(paths: &Paths, watch: Watch) -> String {
                 ),
             }
         }
-        Ok(Err(why)) => format!("{}.", capitalized(&why)),
-        Err(e) => format!("I couldn't save the watch: {e}."),
+        Err(why) => format!("{why}."),
     }
 }
 
@@ -404,6 +467,14 @@ pub fn list(paths: &Paths) -> Vec<String> {
     Watches::load(&file(paths)).lines()
 }
 
+/// "Bitcoin" and "below $80,000" of the label of a number's watch.
+fn said_of(label: &str) -> (&str, &str) {
+    let at = [" below ", " above "].iter().find_map(|w| label.rfind(w));
+    at.map_or((label, "past its limit"), |at| {
+        (&label[..at], &label[at + 1..])
+    })
+}
+
 fn capitalized(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
@@ -416,7 +487,6 @@ fn capitalized(text: &str) -> String {
 mod tests {
     use super::*;
     use alwaysbot_brain::watch::Turned;
-    use serde_json::Value;
     use std::cell::RefCell;
 
     /// A mail program whose search answers change between looks.
@@ -453,8 +523,59 @@ mod tests {
         }
     }
 
+    fn no_numbers(_: &Source) -> Result<Value, String> {
+        panic!("no number is watched")
+    }
+
     fn no_calendar() -> Result<Vec<Upcoming>, String> {
         Err("no calendar here".into())
+    }
+
+    #[test]
+    fn a_number_is_told_once_when_it_passes_its_limit() {
+        use alwaysbot_core::canvas::item::rule;
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: dir.path().to_path_buf(),
+        };
+        let aim = rule::wish("tell me when bitcoin drops below 80,000")
+            .and_then(|wish| wish.coin())
+            .unwrap();
+        let said = save(&paths, Watch::number(aim.clone(), 0));
+        assert_eq!(
+            said,
+            "Okay. I'll tell you when Bitcoin goes below $80,000. I look at Kraken every 5 minutes."
+        );
+        assert!(add(&paths, Watch::number(aim, 0)).is_err());
+        let mail = Mail {
+            threads: RefCell::default(),
+            fail: RefCell::default(),
+        };
+        let look = |price: Option<f64>, now: i64| {
+            let numbers = move |_: &Source| match price {
+                Some(price) => Ok(serde_json::json!([{"name": "Bitcoin", "price": price}])),
+                None => Err("no answer".to_string()),
+            };
+            look_once(&paths, &mail, &no_calendar, &numbers, now, "3:05 PM")
+        };
+        assert!(look(Some(81_000.0), 1_000).alerts.is_empty());
+        // Not due yet.
+        assert!(look(Some(79_000.0), 1_100).alerts.is_empty());
+        let told = look(Some(79_000.0), 1_400).alerts;
+        assert_eq!(told[0].sentence, "Bitcoin is at $79,000, below $80,000.");
+        assert!(look(Some(78_000.0), 1_800).alerts.is_empty());
+        // Back a little, then below again: the same news.
+        assert!(look(Some(80_050.0), 2_200).alerts.is_empty());
+        assert!(look(Some(79_000.0), 2_600).alerts.is_empty());
+        // Clearly back and below again within the hour: told after it.
+        assert!(look(Some(82_000.0), 3_000).alerts.is_empty());
+        assert!(look(Some(79_000.0), 3_400).alerts.is_empty());
+        assert_eq!(look(Some(79_000.0), 5_100).alerts.len(), 1);
+        assert_eq!(look(None, 5_500).failing.len(), 1);
+        assert!(look(None, 5_900).failing.is_empty());
+        let id = Watches::load(&file(&paths)).watches[0].id;
+        drop_one(&paths, id).unwrap();
+        assert!(Watches::load(&file(&paths)).watches.is_empty());
     }
 
     #[test]
@@ -468,18 +589,20 @@ mod tests {
         let read = || Ok(vec![Upcoming::new("Standup", 10_000, None)]);
         // The first round reads the calendar; nothing is due yet.
         assert_eq!(
-            look_once(&paths, &mail, &read, 9_000, "x"),
+            look_once(&paths, &mail, &read, &no_numbers, 9_000, "x"),
             Looked::default()
         );
         // Between reads, the clock still brings it on time, once.
-        let looked = look_once(&paths, &mail, &no_calendar, 9_400, "x");
+        let looked = look_once(&paths, &mail, &no_calendar, &no_numbers, 9_400, "x");
         assert_eq!(looked.alerts.len(), 1);
         assert_eq!(looked.alerts[0].spoken, "Standup starts in 10 minutes.");
-        assert!(look_once(&paths, &mail, &no_calendar, 9_430, "x")
-            .alerts
-            .is_empty());
+        assert!(
+            look_once(&paths, &mail, &no_calendar, &no_numbers, 9_430, "x")
+                .alerts
+                .is_empty()
+        );
         // A failing read is said once.
-        let looked = look_once(&paths, &mail, &no_calendar, 9_700, "x");
+        let looked = look_once(&paths, &mail, &no_calendar, &no_numbers, 9_700, "x");
         assert_eq!(looked.failing.len(), 1);
         assert!(looked.failing[0].contains("no calendar here"));
     }
@@ -514,7 +637,7 @@ mod tests {
 
         // The first look learns what is there.
         assert_eq!(
-            look_once(&paths, &mail, &no_calendar, 100, "1:00 PM"),
+            look_once(&paths, &mail, &no_calendar, &no_numbers, 100, "1:00 PM"),
             Looked::default()
         );
         // Not due again yet.
@@ -522,21 +645,21 @@ mod tests {
             .borrow_mut()
             .push(("t2".into(), 2, "Hello".into()));
         assert_eq!(
-            look_once(&paths, &mail, &no_calendar, 200, "1:01 PM"),
+            look_once(&paths, &mail, &no_calendar, &no_numbers, 200, "1:01 PM"),
             Looked::default()
         );
-        let looked = look_once(&paths, &mail, &no_calendar, 400, "1:05 PM");
+        let looked = look_once(&paths, &mail, &no_calendar, &no_numbers, 400, "1:05 PM");
         assert_eq!(looked.alerts.len(), 1);
         assert_eq!(looked.alerts[0].label, "Mail from dana@example.com");
         assert_eq!(looked.alerts[0].small, "1:05 PM");
         assert_eq!(looked.alerts[0].titles, ["Hello"]);
 
         *mail.fail.borrow_mut() = true;
-        let looked = look_once(&paths, &mail, &no_calendar, 800, "now");
+        let looked = look_once(&paths, &mail, &no_calendar, &no_numbers, 800, "now");
         assert_eq!(looked.failing.len(), 1);
         assert!(looked.failing[0].contains("connection refused"));
         assert!(
-            look_once(&paths, &mail, &no_calendar, 1200, "now")
+            look_once(&paths, &mail, &no_calendar, &no_numbers, 1200, "now")
                 .failing
                 .is_empty(),
             "once"

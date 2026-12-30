@@ -21,7 +21,7 @@
   const NARROW = 720;
   const WIDTH = 344;
   // Items that need more than a column.
-  const ROOMY = new Set(["pictures", "line", "calendar"]);
+  const ROOMY = new Set(["kanban", "pictures", "line", "calendar"]);
   // Cards with something to press.
   const PRESSED = new Set(["timer", "builds", "controls", "news", "clips", "clock", "home"]);
   const MIN = { w: 240, h: 120 };
@@ -298,7 +298,7 @@
       // Still being fetched, the weather already gets the room it needs.
       const weather = sheet.origin.feed?.kind === "weather";
       const item = sheet.item?.asks ? null : sheet.item;
-      const roomy = weather || ROOMY.has(item?.kind);
+      const roomy = weather || ROOMY.has(item?.kind) || sheet.item?.kind === "kanban";
       const music = sheet.origin.feed?.kind === "music" || PRESSED.has(sheet.origin.feed?.kind);
       const wide = roomy || nodes.page.querySelector("th:nth-child(4)") ? 560 : item || music ? 400 : WIDTH;
       // An answer still to come gets room to grow into.
@@ -430,6 +430,25 @@
         pick: (part, key) => act({ do: "pick", id, part, key }),
         ask: (text) => toChat(id, text),
         copy: (text) => invoke("copy_text", { text }),
+        // True once it is saved, so that a box can be emptied.
+        touch: (at, touch) =>
+          invoke("canvas_do", { deed: { do: "entry", id, at, touch } }).then(
+            () => true,
+            (error) => {
+              say(String(error), "trouble");
+              return false;
+            },
+          ),
+        find: (tab, text) => act({ do: "find", id, tab, text }),
+        run: (at, button) => {
+          button.disabled = true;
+          invoke("canvas_do", { deed: { do: "run", id, at } })
+            .then(
+              () => say("I ask you in my chat first.", "note"),
+              (error) => say(String(error), "trouble"),
+            )
+            .finally(() => setTimeout(() => (button.disabled = false), 1500));
+        },
         music: (button) => act({ do: "music", id, button }),
         press: (key, value = null, button = null, failed = null) => {
           if (button) button.disabled = true;
@@ -566,7 +585,7 @@
     if (sheet.private) nodes.origin.append(el("strong", "private", "private, not saved"));
     nodes.asking.hidden = !sheet.can_ask;
     nodes.again.hidden = !["computer", "live", "item"].includes(sheet.origin.from) || Boolean(sheet.item?.asks) ||
-      sheet.origin.item?.source.from === "sample";
+      ["sample", "nothing"].includes(sheet.origin.item?.source.from);
     nodes.open.hidden = !sheet.page;
     if (sheet.page) nodes.open.textContent = `${sheet.page.label} ↗`;
     nodes.copy.hidden = sheet.busy || Boolean(sheet.item?.asks);
@@ -574,7 +593,7 @@
     // to keep of a card that is there to be pressed.
     const pressed = PRESSED.has(sheet.origin.feed?.kind);
     nodes.save.hidden = sheet.busy || Boolean(sheet.item) || pressed || sheet.origin.feed?.kind === "music";
-    if (pressed) nodes.copy.hidden = true;
+    if (pressed || sheet.origin.item?.source.from === "nothing") nodes.copy.hidden = true;
     const { item } = sheet;
     nodes.keep.hidden = !item || item.kept || item.changed || Boolean(item.asks) || sheet.busy || sheet.private;
     // An answer coming in is followed, unless the user scrolled up.
@@ -597,7 +616,7 @@
   const KINDS = {
     pictures: "Wall of pictures", cards: "Cards", table: "Table", bars: "Bars", pie: "Pie",
     line: "Line over time", timeline: "Timeline", budget: "Budget", converter: "Converter",
-    calendar: "Calendar",
+    calendar: "Calendar", kanban: "Kanban board", status: "Status lights",
   };
   const PACES = [
     [5, "5 minutes"], [15, "15 minutes"], [30, "30 minutes"], [60, "hour"], [180, "3 hours"],
@@ -653,7 +672,7 @@
     shape.hidden = !on;
     const recipe = { sort: "", show: 0, ...sheet.origin.item };
     const sorted = recipe.order || recipe.sort;
-    const key = on ? JSON.stringify([item, sorted, recipe.show, sheet.busy]) : "";
+    const key = on ? JSON.stringify([item, sorted, recipe.show, recipe.tabs, recipe.search, sheet.busy]) : "";
     if (nodes.shapeKey === key) return;
     nodes.shapeKey = key;
     if (!on) {
@@ -710,6 +729,11 @@
       const kinds = item.kinds.filter((kind) => kind !== "converter" || item.kind === kind);
       row("Show as", list("kind", "Show as", kinds.map((kind) => [kind, KINDS[kind]]), item.kind));
     }
+    if (item.by !== null && item.kind === "kanban" && item.fields.length > 1) {
+      const fields = item.fields.map((name) => [name, name.replaceAll(/[_.]/g, " ")]);
+      if (!item.fields.includes(item.by)) fields.unshift([item.by, item.by || "Picked for you"]);
+      row("Columns by", list("by", "Columns by", fields, item.by));
+    }
     if (item.size) {
       row(
         "Pictures",
@@ -742,9 +766,25 @@
       if (!shown.includes(recipe.show)) shown.push(recipe.show);
       row("How many", list("show", "How many", shown.map((n) => [n, n ? `Only ${n}` : "All"]), recipe.show, Number));
     }
-    if (recipe.source.from !== "sample") {
+    if (item.fields.length > 1) {
+      const fields = item.fields.map((name) => [name, name.replaceAll(/[_.]/g, " ")]);
+      const tabs = recipe.tabs ?? "";
+      if (tabs && !item.fields.includes(tabs)) fields.push([tabs, tabs]);
+      const search = press("Search", () => pick("search", !recipe.search));
+      search.dataset.set = "search";
+      search.setAttribute("aria-pressed", Boolean(recipe.search));
+      search.title = "A box to search in";
+      row("Tabs by", list("tabs", "Tabs by", [["", "No tabs"], ...fields], tabs), search);
+    }
+    if (!["sample", "nothing", "mine"].includes(recipe.source.from)) {
       const paces = PACES.some(([n]) => n === item.every) ? PACES : [...PACES, [item.every, `${item.every} minutes`]];
       row("Read every", list("minutes", "Read every", paces, item.every, Number));
+    }
+    for (const [watch, label, past] of item.alerts) {
+      const off = press("Stop", () => act({ do: "unwatch", id, watch }));
+      off.setAttribute("aria-label", `Stop telling me about ${label}`);
+      const words = el("span", "tells", past ? `${label} (now)` : label);
+      row("Tells you", words, off);
     }
     const file = press("Save as a file", async () => {
       try {

@@ -184,6 +184,8 @@ pub enum Command {
     Home(crate::home::Noticed),
     /// A device's button on the canvas that needs a yes first.
     AskHome(alwaysbot_core::home::Device, alwaysbot_core::home::Act),
+    /// A button of an item on the canvas was pressed: ask, then do it.
+    Press(alwaysbot_core::canvas::item::Action),
     Quit,
 }
 
@@ -1504,6 +1506,11 @@ fn about_watches(
                 paths, config, lead, out_loud,
             )));
         }
+        (Some(Asked::Number { aim, out_loud }), None) => {
+            let mut watch = watches::Watch::number(*aim, now);
+            watch.out_loud = out_loud;
+            lines.push(ReplyEvent::Sentence(crate::watches::save(paths, watch)));
+        }
         (Some(Asked::List), None) => {
             let list = crate::watches::list(paths);
             let has = !list.first().is_some_and(|l| l.starts_with("No watches"));
@@ -2542,7 +2549,11 @@ pub async fn run(
                     }
                     emit(Update::Chat(ChatEvent::Asked { id: pending.id }));
                     emit(Update::Chat(ChatEvent::Note {
-                        text: "no answer, so nothing was read".to_string(),
+                        text: match pending.wanted {
+                            Wanted::Press(_) => "no answer, so I left it",
+                            _ => "no answer, so nothing was read",
+                        }
+                        .to_string(),
                     }));
                 }
                 let held_back =
@@ -4292,6 +4303,25 @@ pub async fn run(
                             text: shown.clone(),
                         }));
                         turn = Some(ask(sent, shown, sheet_for.take(), false, None));
+                    }
+                }
+                Some(Command::Press(action)) => {
+                    if turn.is_some() || peeks.pending.is_some() || asking.is_some() {
+                        emit(Update::Chat(ChatEvent::Note {
+                            text: "one thing at a time: press that button again in a moment"
+                                .to_string(),
+                        }));
+                        continue;
+                    }
+                    presence.touch();
+                    let until = presence.ticks() + ask_ticks;
+                    let understood = Understood::Wanted(Wanted::Press(action));
+                    if let Some(job) = peek_start(
+                        understood, false, &mut peeks, until, &name, paths, config,
+                        &mut presence, &mut voice, &mut emit,
+                    ) {
+                        presence.asked();
+                        turn = Some(ask_peek(job));
                     }
                 }
                 Some(Command::AskScreen) => {

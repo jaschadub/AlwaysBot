@@ -7,9 +7,13 @@ use std::fmt::Write as _;
 
 use serde_json::Value;
 
-use super::{data, shape, Coin, How, Item, Kind, Piece, Size, Source, MAX_PIECES, MAX_SHOWN};
+use super::{
+    data, own, shape, Action, Check, Coin, How, Item, Kind, Piece, Second, Size, Source, Tap,
+    MAX_PIECES, MAX_SHOWN,
+};
 use crate::canvas::cut;
 use crate::canvas::feeds::capital;
+use crate::home::Home;
 
 /// How much of a skill's instructions a brain is given.
 pub const MAX_SKILL: usize = 16_000;
@@ -22,6 +26,8 @@ pub struct Sources {
     pub skills: Vec<(String, String, Option<String>)>,
     /// Tools that only read: name and what it does.
     pub tools: Vec<(String, String)>,
+    /// Tools that do something, for buttons.
+    pub acts: Vec<(String, String)>,
 }
 
 /// What the brain answered.
@@ -34,7 +40,7 @@ pub enum Answer {
     None(String),
 }
 
-const RULES: &str = r#"You design one item for the user's desktop: a small panel that shows live data. You pick where the data comes from and which ready-made pieces show it. You write no code and you never make up data. An item only shows things: it has no buttons that control or change anything, such as lights or another app.
+const RULES: &str = r#"You design one item for the user's desktop: a small panel that shows live data. You pick where the data comes from and which ready-made pieces show it. You write no code and you never make up data. An item shows things. The only things it can do are add to the user's own list and offer buttons, which ask the user before they run.
 
 Answer with one JSON object and nothing else:
 {"name": "short title", "source": {...}, "sort": "-field", "show": 5, "pieces": [{"kind": "...", ...}]}
@@ -55,13 +61,23 @@ The kinds of pieces, and which of their settings name a field of the data:
 - countdown: days until a date. when, title
 - facts: columns, for a single record
 - quote: detail (a field with a text)
+- log: taps that add to a list of the user's own, for tracking what they do. Only with the source "mine". "taps": [{"label": "Glass", "what": "water", "amount": "1"}], "unit": "glasses", "goal": 8 (a day)
+- kanban: cards in columns that the user drags. by (the field with the columns), title, detail, value; "lanes": ["To do", "Doing", "Done"]
+- status: a light for each record. title, value (a state such as "up" or "failed"), detail
+- button: "label" and "run", one of {"do": "skill", "skill": "...", "command": "..."}, {"do": "tool", "tool": "...", "arguments": "{}"} or {"do": "home", "device": "the device as the user calls it", "act": "on"} (or off, start, open, close, lock, set with "value")
 Any piece may have "label" (a heading) and "money" (a currency code, when the value is money). Use one to three pieces. "detail" may name two fields with a comma between.
+"tabs" in the object names a field whose values become tabs to pick from, and "search": true adds a search box. Both only when the user asks for them.
+For two kinds of data in one item, add "second": {"source": {...}, "sort": "-field", "show": 5} and put "second": true on each piece that shows it.
 
 The sources:
 - {"from": "prices", "coins": [{"code": "BTC", "amount": "0.5"}], "currency": "USD"}: cryptocurrencies only, no stocks. "amount" only when the user says how much they hold. Fields: code, name, price, day_change, week (trend), history (trend, a year), amount, worth.
 - {"from": "rates", "base": "USD", "quotes": ["EUR"]}: exchange rates. Fields: currency, name, rate, month_change, month (trend), history (trend, a year).
 - {"from": "file", "path": "~/budget.csv"}: a CSV or JSON file the user names.
-- {"from": "web", "url": "https://..."}: a public address that answers with JSON, only one you are sure of or the user names. Never put anything about the user in it."#;
+- {"from": "web", "url": "https://..."}: a public address that answers with JSON, only one you are sure of or the user names. Never put anything about the user in it.
+- {"from": "mine", "list": "water"}: a list the user fills by tapping or as kanban cards. Fields: when, day, what, amount for a log (amount adds up in bars, pie, calendar); card, lane, added for a kanban board.
+- {"from": "calendar"}: the next days in the user's calendar. Fields: title, when, ends, place, calendar.
+- {"from": "checks", "checks": [{"name": "Blog", "what": "https://example.com"}, {"what": "nas:22"}, {"name": "Backup", "what": "~/Backups", "hours": 24}]}: whether sites, servers and files are there, and changed within the hours. Only ones the user names. Fields: name, state, detail.
+- {"from": "nothing"}: for an item that only has buttons."#;
 
 /// What the brain is told.
 pub fn system(sources: &Sources) -> String {
@@ -72,6 +88,13 @@ pub fn system(sources: &Sources) -> String {
             "\n- {{\"from\": \"tool\", \"tool\": \"{name}\", \"arguments\": \"{{}}\"}}: {}",
             cut(about, 200)
         );
+    }
+    if !sources.acts.is_empty() {
+        text.push_str("\n\nTools only a button may run:");
+        for (name, about) in &sources.acts {
+            let _ = write!(text, "\n- {name}: {}", cut(about, 200));
+        }
+        text.push_str("\n\nMore sources:");
     }
     for (name, about, instructions) in &sources.skills {
         let _ = write!(text, "\n- The skill {name}: {}", cut(about, 400));
@@ -95,7 +118,7 @@ pub fn system(sources: &Sources) -> String {
         }
     }
     text.push_str(
-        "\n\nIf no source can give this, or it would have to control something, answer {\"none\": \"one short sentence that says what \
+        "\n\nIf no source can give this and no button can do it, answer {\"none\": \"one short sentence that says what \
          is missing\"}.",
     );
     text
@@ -202,6 +225,17 @@ fn item_from(value: &Value) -> Result<Item, String> {
         item.name = "New item".to_string();
     }
     item.list = words(&value["list"]);
+    item.tabs = words(&value["tabs"]);
+    item.search = value["search"].as_bool().unwrap_or(false);
+    let second = &value["second"];
+    if second["source"].is_object() {
+        item.second = Some(Second {
+            source: source_from(&second["source"], &words)?,
+            list: words(&second["list"]),
+            sort: words(&second["sort"]),
+            show: whole(&second["show"]).min(MAX_SHOWN),
+        });
+    }
     item.sort = words(&value["sort"]);
     item.show = whole(&value["show"]).min(MAX_SHOWN);
     item.minutes = whole(&value["minutes"]).min(24 * 60);
@@ -227,6 +261,8 @@ fn item_from(value: &Value) -> Result<Item, String> {
             (&mut piece.change, "change"),
             (&mut piece.trend, "trend"),
             (&mut piece.when, "when"),
+            (&mut piece.by, "by"),
+            (&mut piece.unit, "unit"),
         ] {
             *field = words(&given[key]);
         }
@@ -236,6 +272,33 @@ fn item_from(value: &Value) -> Result<Item, String> {
             .filter(|name| !name.is_empty())
             .take(super::MAX_COLUMNS)
             .collect();
+        piece.goal = whole(&given["goal"]);
+        piece.second = item.second.is_some() && given["second"].as_bool().unwrap_or(false);
+        let few = |value: &Value| {
+            let all = value.as_array().into_iter().flatten();
+            all.take(super::MAX_COLUMNS).cloned().collect::<Vec<_>>()
+        };
+        piece.lanes = few(&given["lanes"])
+            .iter()
+            .map(|lane| cut(&words(lane), 40))
+            .collect();
+        piece.taps = few(&given["taps"])
+            .iter()
+            .map(|tap| match tap {
+                Value::Object(_) => Tap {
+                    label: cut(&words(&tap["label"]), 40),
+                    what: cut(&words(&tap["what"]), 80),
+                    amount: words(&tap["amount"]),
+                },
+                label => Tap {
+                    label: cut(&words(label), 40),
+                    ..Tap::default()
+                },
+            })
+            .collect();
+        if kind == Kind::Button {
+            piece.run = Some(action_from(&given["run"], &words)?);
+        }
         piece.money = words(&given["money"]).to_uppercase();
         if piece.money.len() != 3 {
             piece.money.clear();
@@ -317,8 +380,52 @@ fn source_from(value: &Value, words: &impl Fn(&Value) -> String) -> Result<Sourc
             base: code(&value["base"]),
             quotes: codes(&value["quotes"]),
         },
+        "mine" => Source::Mine {
+            list: own::named(&words(&value["list"])),
+        },
+        "calendar" => Source::Calendar {},
+        "nothing" | "none" => Source::Nothing {},
+        "checks" => Source::Checks {
+            checks: value["checks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|check| Check {
+                    name: cut(&words(&check["name"]), 60),
+                    what: match check {
+                        Value::String(what) => what.clone(),
+                        check => words(&check["what"]),
+                    },
+                    hours: check["hours"].as_u64().unwrap_or(0) as usize,
+                })
+                .collect(),
+        },
         "" => return Err("it names no source".to_string()),
         other => return Err(format!("there is no source {}", cut(other, 40))),
+    })
+}
+
+fn action_from(value: &Value, words: &impl Fn(&Value) -> String) -> Result<Action, String> {
+    let arguments = || match &value["arguments"] {
+        Value::Object(given) if given.is_empty() => String::new(),
+        given @ Value::Object(_) => given.to_string(),
+        given => words(given),
+    };
+    Ok(match words(&value["do"]).to_lowercase().as_str() {
+        "skill" => Action::Skill {
+            skill: words(&value["skill"]),
+            command: words(&value["command"]),
+        },
+        "tool" => Action::Tool {
+            tool: words(&value["tool"]),
+            arguments: arguments(),
+        },
+        "home" => Action::Home {
+            device: words(&value["device"]),
+            act: words(&value["act"]).to_lowercase(),
+            value: value["value"].as_u64().and_then(|n| u16::try_from(n).ok()),
+        },
+        _ => return Err("the button does not say what it runs".to_string()),
     })
 }
 
@@ -340,6 +447,9 @@ const THINGS: &[&str] = &[
     "panel",
     "portfolio",
     "budget",
+    "kanban",
+    "button",
+    "buttons",
 ];
 
 /// The wish in a request for a new item, such as "make me a card with my
@@ -387,6 +497,12 @@ pub fn quick(wish: &str) -> Option<Item> {
         .collect();
     let has = |word: &str| words.contains(&word);
     if let Some(item) = from_file(wish) {
+        return Some(item);
+    }
+    if let Some(item) = kanban(wish)
+        .or_else(|| logged(wish))
+        .or_else(|| lights(wish))
+    {
         return Some(item);
     }
     let currencies: Vec<&str> = words.iter().filter_map(|w| data::currency(w)).collect();
@@ -485,6 +601,334 @@ const FILLER: &[&str] = &[
     "could",
     "you",
 ];
+
+/// The words in small letters, without what stands around them.
+fn bare(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_string())
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+const SMALL: &[&str] = &[
+    "a", "an", "the", "my", "me", "i", "please", "can", "could", "you", "want", "need", "like",
+    "to", "make", "build", "create", "give", "add", "show", "new", "empty", "for", "of", "card",
+    "sheet", "item", "daily", "simple", "quick",
+];
+
+/// "A kanban board", "kanban board for the house with To do, Paint, Done".
+fn kanban(wish: &str) -> Option<Item> {
+    let lower = wish.to_lowercase();
+    let at = lower.find("kanban")?;
+    // "… as a kanban board" is about data from somewhere.
+    if bare(&lower[..at])
+        .iter()
+        .any(|w| !SMALL.contains(&w.as_str()))
+    {
+        return None;
+    }
+    let same = lower.len() == wish.len();
+    let rest = if same { &wish[at..] } else { &lower[at..] };
+    let rest = rest["kanban".len()..].trim_start();
+    let rest = rest.strip_prefix("board").unwrap_or(rest).trim();
+    let small = rest.to_lowercase();
+    let (about, lanes) = match small
+        .strip_prefix("with ")
+        .map(|_| 0)
+        .or_else(|| small.find(" with "))
+    {
+        Some(at) => (&rest[..at], rest[at..].trim_start()["with".len()..].trim()),
+        None => (rest, ""),
+    };
+    let about = ["for ", "about ", "called ", "named "]
+        .iter()
+        .fold(about.trim(), |text, start| {
+            text.strip_prefix(start).unwrap_or(text)
+        });
+    let about = about.trim_matches(|c: char| matches!(c, '"' | '.' | '“' | '”' | ' '));
+    // Where cards are to come from, a brain has to find.
+    if ["of ", "from ", "showing "]
+        .iter()
+        .any(|w| small.starts_with(w))
+        || about.split_whitespace().count() > 6
+        || lanes.to_lowercase().contains(" from ")
+    {
+        return None;
+    }
+    let lanes: Vec<String> = lanes
+        .trim_start_matches("columns ")
+        .trim_start_matches("the columns ")
+        .trim_end_matches(['.', '!'])
+        .replace(" and ", ",")
+        .split(',')
+        .map(|lane| capital(lane.trim()))
+        .filter(|lane| !lane.is_empty())
+        .collect();
+    if lanes.len() == 1 || lanes.len() > super::MAX_COLUMNS {
+        return None;
+    }
+    let mut about = capital(about);
+    if ["Me", "The", "My", "It"].contains(&about.as_str()) {
+        about.clear();
+    }
+    let name = match about.is_empty() {
+        true => "Kanban board".to_string(),
+        false => cut(about.trim_start_matches("The "), 60),
+    };
+    let item = Item::new(
+        &capital(&name),
+        Source::Mine {
+            list: own::named(&name),
+        },
+        vec![Piece {
+            title: "card".to_string(),
+            by: "lane".to_string(),
+            detail: super::draw::NOTHING.to_string(),
+            lanes,
+            ..Piece::new(Kind::Kanban)
+        }],
+    );
+    item.check().is_ok().then_some(item)
+}
+
+/// A log to tap, for what people often keep count of: "water tracker",
+/// "log my workouts", "track expenses".
+pub fn logged(wish: &str) -> Option<Item> {
+    let words = bare(wish);
+    let left: Vec<&str> = words
+        .iter()
+        .map(String::as_str)
+        .filter(|w| !SMALL.contains(w))
+        .collect();
+    let says = |w: &&str| {
+        matches!(
+            *w,
+            "log"
+                | "logger"
+                | "logging"
+                | "track"
+                | "tracker"
+                | "tracking"
+                | "count"
+                | "counter"
+                | "tally"
+                | "diary"
+        )
+    };
+    if !left.iter().any(says) {
+        return None;
+    }
+    let about: Vec<&str> = left.into_iter().filter(|w| !says(w)).collect();
+    let tap = |label: &str, what: &str, amount: &str| Tap {
+        label: label.to_string(),
+        what: what.to_string(),
+        amount: amount.to_string(),
+    };
+    let piece = Piece::new(Kind::Log);
+    let squares = || Piece {
+        label: "By day".to_string(),
+        when: "when".to_string(),
+        value: "amount".to_string(),
+        ..Piece::new(Kind::Calendar)
+    };
+    let days = |money: &str| Piece {
+        label: "The last days".to_string(),
+        title: "day".to_string(),
+        value: "amount".to_string(),
+        money: money.to_string(),
+        ..Piece::new(Kind::Bars)
+    };
+    let (name, pieces) = match about.as_slice() {
+        ["water" | "drinking"] | ["water", "intake" | "glasses"] => (
+            "Water",
+            vec![
+                Piece {
+                    taps: vec![
+                        tap("A glass", "water", "1"),
+                        tap("Two glasses", "water", "2"),
+                    ],
+                    unit: "glasses".to_string(),
+                    goal: 8,
+                    ..piece
+                },
+                days(""),
+            ],
+        ),
+        ["coffee" | "coffees"] => (
+            "Coffee",
+            vec![
+                Piece {
+                    taps: vec![tap("A cup", "coffee", "1")],
+                    unit: "cups".to_string(),
+                    ..piece
+                },
+                days(""),
+            ],
+        ),
+        ["workout" | "workouts" | "exercise" | "exercises" | "training"] => (
+            "Workouts",
+            vec![
+                Piece {
+                    taps: vec![
+                        tap("Walk, 30 min", "Walk", "30"),
+                        tap("Run, 30 min", "Run", "30"),
+                        tap("Strength, 45 min", "Strength", "45"),
+                        tap("Bike, 60 min", "Bike", "60"),
+                    ],
+                    unit: "minutes".to_string(),
+                    ..piece
+                },
+                squares(),
+            ],
+        ),
+        ["expense" | "expenses" | "spending" | "money" | "costs"] => (
+            "Expenses",
+            vec![
+                Piece {
+                    money: "USD".to_string(),
+                    ..piece
+                },
+                Piece {
+                    label: "What it went on".to_string(),
+                    title: "what".to_string(),
+                    value: "amount".to_string(),
+                    money: "USD".to_string(),
+                    ..Piece::new(Kind::Bars)
+                },
+            ],
+        ),
+        [what @ ("pushups" | "steps" | "reading" | "pages" | "pills" | "medicine" | "habit"
+        | "habits" | "cigarettes" | "tea" | "sleep" | "meditation" | "practice")] => {
+            let label = match *what {
+                "reading" | "sleep" | "meditation" | "practice" | "habit" | "habits" => "Done",
+                "pushups" => "Ten",
+                "steps" => "A thousand",
+                "pages" => "Ten pages",
+                _ => "One",
+            };
+            let amount = match *what {
+                "pushups" | "pages" => "10",
+                "steps" => "1000",
+                _ => "1",
+            };
+            let piece = Piece {
+                taps: vec![tap(label, what, amount)],
+                ..piece
+            };
+            (*what, vec![piece, squares()])
+        }
+        _ => return None,
+    };
+    let name = capital(name);
+    Some(Item::new(
+        &name,
+        Source::Mine {
+            list: own::named(&name),
+        },
+        pieces,
+    ))
+}
+
+/// "Status lights for example.com, nas:22 and ~/Backups".
+fn lights(wish: &str) -> Option<Item> {
+    let words = bare(wish);
+    let says = |all: &[&str]| words.iter().any(|w| all.contains(&w.as_str()));
+    if !(says(&["status", "check", "checks", "watch"])
+        && says(&["light", "lights", "card", "status", "up"]))
+    {
+        return None;
+    }
+    let checks: Vec<Check> = wish
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | '.' | ';' | '“' | '”')))
+        .filter_map(|word| {
+            let site = !word.contains([':', '/', '\\'])
+                && word.split('.').count() >= 2
+                && word.split('.').all(|part| !part.is_empty())
+                && word
+                    .rsplit('.')
+                    .next()?
+                    .chars()
+                    .all(|c| c.is_ascii_alphabetic());
+            let what = match site {
+                true => format!("https://{}", word.to_lowercase()),
+                false => word.to_string(),
+            };
+            let check = Check {
+                name: String::new(),
+                hours: 0,
+                what,
+            };
+            let looks = check.looks()?;
+            // A backup is only good when it is new.
+            let backup = looks == super::Looks::File && word.to_lowercase().contains("backup");
+            Some(Check {
+                hours: if backup { 26 } else { 0 },
+                ..check
+            })
+        })
+        .collect();
+    let item = Item::new(
+        "Status",
+        Source::Checks { checks },
+        vec![Piece {
+            title: "name".to_string(),
+            value: "state".to_string(),
+            detail: "detail".to_string(),
+            ..Piece::new(Kind::Status)
+        }],
+    );
+    item.check().is_ok().then_some(item)
+}
+
+/// "A button that turns off the desk lamp", for a device the user picked.
+pub fn home_button(wish: &str, home: &Home) -> Option<Item> {
+    let words = bare(wish);
+    let at = words.iter().position(|w| w == "button")?;
+    let small = |w: &String| SMALL.contains(&w.as_str()) || w == "button";
+    if !words[..at].iter().all(small) {
+        return None;
+    }
+    let rest = &words[at + 1..];
+    let has = |all: &[&str]| rest.iter().any(|w| all.contains(&w.as_str()));
+    let act = if has(&["turn", "turns", "switch", "switches"]) {
+        match (has(&["on"]), has(&["off"])) {
+            (true, false) => "on",
+            (false, true) => "off",
+            _ => return None,
+        }
+    } else {
+        ["open", "close", "lock", "unlock", "start", "stop"]
+            .into_iter()
+            .find(|act| has(&[act, &format!("{act}s"), &format!("{act}es")]))?
+    };
+    let said = rest.join(" ");
+    let named = home.devices.iter().filter(|device| {
+        let name = bare(&device.name).join(" ");
+        !name.is_empty() && format!(" {said} ").contains(&format!(" {name} "))
+    });
+    // "Desk lamp" rather than "lamp".
+    let device = named.max_by_key(|device| device.name.len())?;
+    let label = match act {
+        "on" | "off" => format!("{} {act}", device.name),
+        act => format!("{} {}", capital(act), device.name),
+    };
+    let item = Item::new(
+        &cut(&label, 60),
+        Source::Nothing {},
+        vec![Piece {
+            label: cut(&label, 60),
+            run: Some(Action::Home {
+                device: device.id.clone(),
+                act: act.to_string(),
+                value: None,
+            }),
+            ..Piece::new(Kind::Button)
+        }],
+    );
+    item.check().is_ok().then_some(item)
+}
 
 /// An item for a file the wish names; the data decides how it looks.
 fn from_file(wish: &str) -> Option<Item> {

@@ -77,6 +77,22 @@ link is fetched from its server each time, so that server sees a request
 every 10 minutes. Only one calendar watch is kept; ask again with another
 lead after stopping it ("stop watching my meetings").
 
+## A number passing a limit
+
+> Tell me when bitcoin drops below 80,000.
+
+The bot looks at the price every 5 minutes, at Kraken's public prices, and
+brings an envelope once it is below. Say "above" or "over" for the other
+direction, and a currency if it is not dollars. It tells you once. It tells
+you again only after the number was clearly back on the other side, and not
+more than once an hour. If the number is past the limit already, you hear so
+within a minute.
+
+Any number on an [item of the canvas](canvas-items.md#be-told-about-a-limit)
+can be watched too. Its source is read as often as its kind allows, also
+while the canvas is closed. Prices are for information, and can be a few
+minutes old: do not rely on them for trading.
+
 ## Listing and stopping
 
 > What are you watching?

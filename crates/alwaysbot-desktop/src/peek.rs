@@ -17,8 +17,10 @@
 use std::time::Instant;
 
 use alwaysbot_brain::converse::Extras;
+use alwaysbot_brain::press;
 use alwaysbot_core::activity::{self, AllowedBy};
 use alwaysbot_core::approval::{Said, Standing};
+use alwaysbot_core::canvas::item::Action;
 use alwaysbot_core::card::{Card, CardIcon};
 use alwaysbot_core::clipboard::{self, Task};
 use alwaysbot_core::notices::{self, Asked, Board, Notice};
@@ -41,6 +43,8 @@ pub enum Wanted {
     Screen(String),
     /// A question about the kept notifications.
     Notices(String),
+    /// What a button on the canvas does.
+    Press(Action),
 }
 
 /// What a message turned out to be.
@@ -224,6 +228,36 @@ pub fn begin(
                 spoken,
             }
         }
+        Wanted::Press(action) => match press::question(paths, &action) {
+            Err(why) => Begin::Say(why),
+            Ok(asked) if asked.agreed => Begin::Go(
+                job(Wanted::Press(action), board, AllowedBy::StandingAlways),
+                None,
+            ),
+            Ok(asked) => {
+                let offer: &[&'static str] = match asked.standing {
+                    Some(_) => &["once", "always", "no"],
+                    None => &["once", "no"],
+                };
+                let text = format!("A button on the canvas: {}", asked.title);
+                let mut event = ask_event(
+                    id,
+                    text,
+                    "a button",
+                    Reach::ThisComputer,
+                    asked.title.clone(),
+                    asked.line,
+                    offer,
+                );
+                if let ChatEvent::Ask { details, .. } = &mut event {
+                    *details = asked.details;
+                }
+                Begin::Ask {
+                    event,
+                    spoken: format!("{} Say yes or no.", asked.title),
+                }
+            }
+        },
         // Asking about them is the user's own request; nothing goes to the
         // cloud without the card.
         Wanted::Notices(question) if reach != Reach::Cloud => Begin::Go(
@@ -304,6 +338,28 @@ pub fn resolve(
             None,
         ),
         Wanted::Notices(_) => Begin::Say("Okay, I kept them to myself.".to_string()),
+        Wanted::Press(_) if !said.allows() => Begin::Say("Okay, I left it.".to_string()),
+        Wanted::Press(action) => {
+            let standing = press::question(paths, &action)
+                .ok()
+                .and_then(|q| q.standing);
+            let note = standing.filter(|_| said.stands()).map(|key| {
+                let path = paths.standing_answers();
+                let mut standing = Standing::load(&path);
+                standing.set(&key, true);
+                match standing.save(&path) {
+                    Ok(()) => "I won't ask again before this button does that; the settings can \
+                               change it"
+                        .to_string(),
+                    Err(e) => format!("could not keep that answer for next time: {e}"),
+                }
+            });
+            let allowed = match note {
+                Some(_) => activity::said_by(said),
+                None => AllowedBy::YouOnce,
+            };
+            Begin::Go(job(Wanted::Press(action), board, allowed), note)
+        }
     }
 }
 
@@ -324,6 +380,7 @@ fn job(what: Wanted, board: &Board, allowed: AllowedBy) -> Job {
         Wanted::Clipboard(task) => task.shown(),
         Wanted::Screen(question) => format!("{question} (about my screen)"),
         Wanted::Notices(question) => question.clone(),
+        Wanted::Press(action) => action.says(),
     };
     let notices = match &what {
         Wanted::Notices(_) => board.latest(10),
@@ -455,6 +512,19 @@ impl Job {
                     sheet: None,
                     extras,
                 })
+            }
+            Wanted::Press(action) => {
+                // No brain has a part in it: what came of it is said as it
+                // is.
+                let paths = paths.clone();
+                let ran = tokio::task::spawn_blocking(move || {
+                    let (said, entry) = press::run(&paths, &action, allowed);
+                    if let Some(entry) = entry {
+                        activity::record(&paths, entry);
+                    }
+                    said.unwrap_or_else(|why| format!("That didn't work: {why}"))
+                });
+                Err(ran.await.map_err(|e| e.to_string())?)
             }
             Wanted::Notices(question) => {
                 activity::record(

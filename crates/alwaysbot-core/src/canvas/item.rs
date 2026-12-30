@@ -3,11 +3,15 @@
 //! often it is read again. The brain may write a recipe from the user's
 //! words ([`maker`]), but no brain is needed to draw or refresh one, and a
 //! recipe holds no code, markup or styles, so one from somebody else can do
-//! no more than read what the user agrees to ([`Allowed`]).
+//! no more than read what the user agrees to ([`Allowed`]). It may have a
+//! button ([`Action`]), and each press of one is asked about first, with
+//! what it really does.
 //!
 //! * [`data`] finds the records in whatever a source answers.
 //! * [`draw`] turns records and pieces into what the page draws, and picks
 //!   pieces by itself when the recipe names none.
+//! * [`live`] draws the pieces that do something.
+//! * [`own`] keeps the lists the user fills by a tap or as cards.
 //! * [`shape`] changes a recipe by words such as "bigger covers".
 
 use std::collections::BTreeSet;
@@ -20,7 +24,10 @@ use super::cut;
 
 pub mod data;
 pub mod draw;
+pub mod live;
 pub mod maker;
+pub mod own;
+pub mod rule;
 pub mod shape;
 
 /// The version of the format, in every recipe.
@@ -65,9 +72,31 @@ pub struct Item {
     /// Minutes until it is read again; the source's own pace when 0.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub minutes: usize,
+    /// The field whose values are tabs to pick from.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tabs: String,
+    /// Whether there is a box to search in.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub search: bool,
+    /// More data, for the pieces that are marked `second`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub second: Option<Second>,
     /// Chosen by what the data looks like when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pieces: Vec<Piece>,
+}
+
+/// Where an item's other data comes from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Second {
+    pub source: Source,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub list: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sort: String,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub show: usize,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -104,6 +133,131 @@ pub enum Source {
     },
     /// Made-up records, for showing what an item can look like.
     Sample { rows: Vec<Value> },
+    /// A list AlwaysBot keeps for the user ([`own`]).
+    Mine { list: String },
+    /// The next days in the user's calendars.
+    Calendar {},
+    /// Whether sites, servers and files are as they should be.
+    Checks { checks: Vec<Check> },
+    /// No data, for an item that only has buttons.
+    Nothing {},
+}
+
+/// Something to look after: a site, a server's port, or a file or folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Check {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// `https://…`, `host:port`, or a whole path.
+    pub what: String,
+    /// The most hours since the file or folder last changed; any when 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub hours: usize,
+}
+
+/// What a [`Check`] looks at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Looks {
+    Site,
+    Port,
+    File,
+}
+
+impl Check {
+    pub fn looks(&self) -> Option<Looks> {
+        let what = self.what.as_str();
+        if what.starts_with("https://") || what.starts_with("http://") {
+            let url = url::Url::parse(what).ok()?;
+            let bare = url.username().is_empty() && url.password().is_none();
+            return (bare && url.host_str().is_some()).then_some(Looks::Site);
+        }
+        if what.starts_with("~/") || Path::new(what).is_absolute() {
+            return Some(Looks::File);
+        }
+        let (host, port) = what.rsplit_once(':')?;
+        let named = host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '[' | ']'));
+        let port = port.parse::<u16>().is_ok_and(|port| port > 0);
+        (named && !host.is_empty() && port).then_some(Looks::Port)
+    }
+
+    /// Its name, or what it looks at in short.
+    pub fn called(&self) -> String {
+        if !self.name.is_empty() {
+            return self.name.clone();
+        }
+        match self.looks() {
+            Some(Looks::Site) => host(&self.what).unwrap_or_else(|| self.what.clone()),
+            Some(Looks::File) => {
+                let path = self.what.trim_end_matches(['/', '\\']);
+                path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()
+            }
+            _ => self.what.clone(),
+        }
+    }
+}
+
+/// What a button does. It never runs from the recipe alone: each press is
+/// asked about in the bot's chat, in the words of [`Action::question`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Action {
+    /// A command of one of the bot's skills.
+    Skill { skill: String, command: String },
+    /// A turned-on MCP tool.
+    Tool {
+        tool: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        arguments: String,
+    },
+    /// A device of the user's home, by its id or its name.
+    Home {
+        device: String,
+        act: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<u16>,
+    },
+}
+
+impl Action {
+    /// What it really does, whatever the button is called.
+    pub fn says(&self) -> String {
+        match self {
+            Action::Skill { skill, .. } => format!("runs the skill {skill}"),
+            Action::Tool { tool, .. } => format!("uses {tool}"),
+            Action::Home { device, act, value } => {
+                let value = value.map(|n| format!(" to {n}")).unwrap_or_default();
+                let act = match act.as_str() {
+                    "on" | "off" => format!("turn {act}"),
+                    act => act.replace('_', " "),
+                };
+                format!("Home Assistant: {act}{value} {device}")
+            }
+        }
+    }
+
+    fn check(&self) -> Result<(), String> {
+        match self {
+            Action::Skill { skill, command } => Source::Skill {
+                skill: skill.clone(),
+                command: command.clone(),
+            }
+            .check(),
+            Action::Tool { tool, arguments } => Source::Tool {
+                tool: tool.clone(),
+                arguments: arguments.clone(),
+            }
+            .check(),
+            Action::Home { device, act, value } => {
+                if device.trim().is_empty() || device.chars().count() > 120 {
+                    return Err("The button names no device.".to_string());
+                }
+                crate::home::Act::parse(act, value.map(f64::from)).map(|_| ())
+            }
+        }
+    }
 }
 
 fn usd() -> String {
@@ -128,7 +282,11 @@ impl Source {
             Source::Tool { .. } => 15,
             Source::Skill { .. } | Source::Web { .. } => 30,
             Source::Rates { .. } => 180,
-            Source::Sample { .. } => 1440,
+            Source::Checks { .. } => 5,
+            Source::Calendar {} => 15,
+            // Written only here, or by hand.
+            Source::Mine { .. } => 1,
+            Source::Sample { .. } | Source::Nothing {} => 1440,
         }
     }
 
@@ -142,6 +300,10 @@ impl Source {
             Source::Prices { .. } => "Kraken".to_string(),
             Source::Rates { .. } => "Frankfurter".to_string(),
             Source::Sample { .. } => "made-up sample data".to_string(),
+            Source::Mine { list } => format!("your list {list}.csv"),
+            Source::Calendar {} => "your calendar".to_string(),
+            Source::Checks { .. } => "this computer's checks".to_string(),
+            Source::Nothing {} => "nowhere".to_string(),
         }
     }
 
@@ -166,7 +328,22 @@ impl Source {
                 "Let items get exchange rates from Frankfurter?".to_string(),
                 "api.frankfurter.dev hears which currencies you look at.".to_string(),
             ),
-            Source::Sample { .. } => (String::new(), String::new()),
+            Source::Mine { list } => (
+                "Let items read and add to this list of yours?".to_string(),
+                format!("{}/{list}.csv in AlwaysBot's folder", own::FOLDER),
+            ),
+            Source::Calendar {} => (
+                "Let items show what is in your calendar?".to_string(),
+                "It stays on this computer and never goes to a brain.".to_string(),
+            ),
+            Source::Checks { checks } => {
+                let all: Vec<&str> = checks.iter().map(|c| c.what.as_str()).collect();
+                (
+                    "Let items look whether these are there?".to_string(),
+                    all.join("\n"),
+                )
+            }
+            Source::Sample { .. } | Source::Nothing {} => (String::new(), String::new()),
         }
     }
 
@@ -181,7 +358,14 @@ impl Source {
             Source::Web { url } => format!("web {url}"),
             Source::Prices { .. } => "prices".to_string(),
             Source::Rates { .. } => "rates".to_string(),
-            Source::Sample { .. } => return None,
+            Source::Mine { list } => format!("list {list}"),
+            Source::Calendar {} => "calendar".to_string(),
+            // Every one of them: one that is added is asked about again.
+            Source::Checks { checks } => {
+                let all: Vec<&str> = checks.iter().map(|c| c.what.as_str()).collect();
+                format!("checks {}", all.join(" "))
+            }
+            Source::Sample { .. } | Source::Nothing {} => return None,
         })
     }
 
@@ -195,7 +379,7 @@ impl Source {
         }
     }
 
-    fn check(&self) -> Result<(), String> {
+    pub fn check(&self) -> Result<(), String> {
         let plain = |text: &str, most: usize| {
             !text.trim().is_empty()
                 && text.chars().count() <= most
@@ -265,6 +449,26 @@ impl Source {
                     return Err(format!("A sample has 1 to {MAX_SHOWN} records."));
                 }
             }
+            Source::Mine { list } => {
+                if !own::valid(list) {
+                    return Err("A list's name has small letters, digits and dashes.".to_string());
+                }
+            }
+            Source::Checks { checks } => {
+                let fine = |check: &Check| {
+                    plain(&check.what, 2048)
+                        && check.looks().is_some()
+                        && check.name.chars().count() <= MAX_NAME
+                        && check.hours <= 24 * 366
+                };
+                if !few(checks.len()) || !checks.iter().all(fine) {
+                    return Err(format!(
+                        "Name 1 to {MAX_CODES} things to check: https://…, host:port, or a \
+                         whole path."
+                    ));
+                }
+            }
+            Source::Calendar {} | Source::Nothing {} => {}
         }
         Ok(())
     }
@@ -305,10 +509,18 @@ pub enum Kind {
     Facts,
     /// A text of the first record.
     Quote,
+    /// Taps that add to a list of the user's own.
+    Log,
+    /// Something to press, which asks first.
+    Button,
+    /// A kanban board: the records in columns by a field.
+    Kanban,
+    /// A light for each record, by how it is.
+    Status,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 15] = [
+    pub const ALL: [Kind; 19] = [
         Kind::Pictures,
         Kind::Cards,
         Kind::Table,
@@ -324,6 +536,10 @@ impl Kind {
         Kind::Countdown,
         Kind::Facts,
         Kind::Quote,
+        Kind::Log,
+        Kind::Button,
+        Kind::Kanban,
+        Kind::Status,
     ];
 
     pub fn name(self) -> &'static str {
@@ -343,6 +559,10 @@ impl Kind {
             Kind::Countdown => "countdown",
             Kind::Facts => "facts",
             Kind::Quote => "quote",
+            Kind::Log => "log",
+            Kind::Button => "button",
+            Kind::Kanban => "kanban",
+            Kind::Status => "status",
         }
     }
 
@@ -351,8 +571,19 @@ impl Kind {
     pub fn lists(self) -> bool {
         !matches!(
             self,
-            Kind::Number | Kind::Dial | Kind::Countdown | Kind::Quote | Kind::Facts
+            Kind::Number
+                | Kind::Dial
+                | Kind::Countdown
+                | Kind::Quote
+                | Kind::Facts
+                | Kind::Log
+                | Kind::Button
         )
+    }
+
+    /// Whether it is worth drawing without any records.
+    pub fn stands_alone(self) -> bool {
+        matches!(self, Kind::Log | Kind::Button | Kind::Kanban)
     }
 }
 
@@ -415,6 +646,40 @@ pub struct Piece {
     /// The currency's code, when the value is money.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub money: String,
+    /// The field a kanban board's columns come from.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub by: String,
+    /// The columns of a kanban board that are there without a card.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lanes: Vec<String>,
+    /// What can be logged with one tap.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub taps: Vec<Tap>,
+    /// What a log counts, such as `glasses`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub unit: String,
+    /// How much a day a log is to reach.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub goal: usize,
+    /// What a button does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<Action>,
+    /// It shows the item's second source.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub second: bool,
+}
+
+/// One tap of a log.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tap {
+    pub label: String,
+    /// What is written down; the label when it is empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub what: String,
+    /// A number as text.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub amount: String,
 }
 
 fn is_usual<T: Default + PartialEq>(value: &T) -> bool {
@@ -438,6 +703,13 @@ impl Piece {
             how: How::default(),
             size: Size::default(),
             money: String::new(),
+            by: String::new(),
+            lanes: Vec::new(),
+            taps: Vec::new(),
+            unit: String::new(),
+            goal: 0,
+            run: None,
+            second: false,
         }
     }
 
@@ -451,6 +723,7 @@ impl Piece {
             &self.change,
             &self.trend,
             &self.when,
+            &self.by,
         ]
         .into_iter()
         .map(String::as_str)
@@ -473,6 +746,9 @@ impl Item {
             order: String::new(),
             show: 0,
             minutes: 0,
+            tabs: String::new(),
+            search: false,
+            second: None,
             pieces,
         }
     }
@@ -513,7 +789,18 @@ impl Item {
         if self.show > MAX_SHOWN || self.minutes > 7 * 24 * 60 {
             return Err("A number in the item is too high.".to_string());
         }
-        let names = [&self.list, &self.sort, &self.order];
+        if let Some(second) = &self.second {
+            if ![&second.list, &second.sort]
+                .into_iter()
+                .all(|name| plain(name, MAX_FIELD))
+                || second.show > MAX_SHOWN
+            {
+                return Err("A setting of the second source cannot be used.".to_string());
+            }
+            second.source.check()?;
+        }
+        self.pieces.iter().try_for_each(|piece| self.fits(piece))?;
+        let names = [&self.list, &self.sort, &self.order, &self.tabs];
         let all_plain = names.into_iter().all(|name| plain(name, MAX_FIELD))
             && self.pieces.iter().all(|piece| {
                 piece.columns.len() <= MAX_COLUMNS
@@ -526,6 +813,66 @@ impl Item {
             return Err("A name in the item is too long.".to_string());
         }
         self.source.check()
+    }
+
+    /// Whether a piece that does something has what it needs.
+    fn fits(&self, piece: &Piece) -> Result<(), String> {
+        let short = |text: &str, most: usize| {
+            text.chars().count() <= most && !text.contains(char::is_control)
+        };
+        if piece.second && self.second.is_none() {
+            return Err("A piece shows a second source that is not there.".to_string());
+        }
+        if !short(&piece.unit, 24)
+            || piece.goal > 1_000_000
+            || piece.lanes.len() > MAX_COLUMNS
+            || !piece.lanes.iter().all(|lane| short(lane, 40))
+            || piece.taps.len() > MAX_COLUMNS
+        {
+            return Err("A setting of a piece is too long.".to_string());
+        }
+        for tap in &piece.taps {
+            let number = tap.amount.is_empty()
+                || data::number_in(&tap.amount).is_some_and(|n| n.abs() < 1e9);
+            if tap.label.trim().is_empty() || !short(&tap.label, 40) || !short(&tap.what, 80) {
+                return Err("A tap needs a short name.".to_string());
+            }
+            if !number {
+                return Err("The amount of a tap is not a number.".to_string());
+            }
+        }
+        match piece.kind {
+            Kind::Log if self.list_of(piece).is_none() => {
+                Err("Only a list of your own can be added to.".to_string())
+            }
+            Kind::Button => match &piece.run {
+                Some(action) => action.check(),
+                None => Err("A button has to say what it does.".to_string()),
+            },
+            _ => Ok(()),
+        }
+    }
+
+    /// The source a piece shows.
+    pub fn source_of(&self, piece: &Piece) -> &Source {
+        match &self.second {
+            Some(second) if piece.second => &second.source,
+            _ => &self.source,
+        }
+    }
+
+    /// The user's own list a piece shows, which it may also change.
+    pub fn list_of(&self, piece: &Piece) -> Option<&str> {
+        match self.source_of(piece) {
+            Source::Mine { list } => Some(list),
+            _ => None,
+        }
+    }
+
+    /// All it reads.
+    pub fn sources(&self) -> Vec<&Source> {
+        let second = self.second.as_ref().map(|second| &second.source);
+        std::iter::once(&self.source).chain(second).collect()
     }
 
     /// The field the shown records are in order of.
@@ -569,17 +916,24 @@ impl Item {
     /// left out, and so is the name of their home folder.
     pub fn to_share(&self, home: Option<&Path>) -> String {
         let mut item = self.clone();
-        match &mut item.source {
-            Source::Prices { coins, .. } => {
-                coins.iter_mut().for_each(|coin| coin.amount.clear());
+        let shorten = |path: &mut String| {
+            let inside = home.and_then(|home| Path::new(path.as_str()).strip_prefix(home).ok());
+            if let Some(inside) = inside.and_then(Path::to_str) {
+                *path = format!("~/{}", inside.replace('\\', "/"));
             }
-            Source::File { path } => {
-                let inside = home.and_then(|home| Path::new(path).strip_prefix(home).ok());
-                if let Some(inside) = inside.and_then(Path::to_str) {
-                    *path = format!("~/{}", inside.replace('\\', "/"));
+        };
+        let second = item.second.as_mut().map(|second| &mut second.source);
+        for source in std::iter::once(&mut item.source).chain(second) {
+            match source {
+                Source::Prices { coins, .. } => {
+                    coins.iter_mut().for_each(|coin| coin.amount.clear());
                 }
+                Source::File { path } => shorten(path),
+                Source::Checks { checks } => {
+                    checks.iter_mut().for_each(|check| shorten(&mut check.what));
+                }
+                _ => {}
             }
-            _ => {}
         }
         item.to_text()
     }

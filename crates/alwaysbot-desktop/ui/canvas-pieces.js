@@ -39,6 +39,9 @@
     return node;
   }
 
+  // Beside a value past a limit the user set.
+  const past = () => el("span", "limit", "past your limit");
+
   // ───────────── small lines ─────────────
 
   function spark(values) {
@@ -198,7 +201,8 @@
             line.append(name);
             if (trends) line.append(spark(item.trend));
             const value = el("div", "value");
-            if (item.value) value.append(el("strong", "", item.value));
+            if (item.value) value.append(el("strong", item.alert ? "past" : "", item.value));
+            if (item.alert) value.append(past());
             if (item.change !== null) value.append(change(item.change));
             if (value.children.length) line.append(value);
             return line;
@@ -209,9 +213,10 @@
     },
 
     number(node) {
-      return ({ value, change: by, detail, trend }) => {
+      return ({ value, change: by, detail, trend, alert }) => {
         const big = el("p", "big");
-        big.append(el("strong", "", value));
+        big.append(el("strong", alert ? "past" : "", value));
+        if (alert) big.append(past());
         if (by !== null) big.append(change(by));
         node.replaceChildren(big);
         if (detail) node.append(el("p", "faint", detail));
@@ -297,6 +302,43 @@
         );
         node.replaceChildren(grid, ends);
       };
+    },
+
+    finder,
+    log,
+    kanban,
+
+    button(node, id, tools) {
+      let slot = null;
+      const go = push("", (button) => tools.run(slot.at, button));
+      const under = el("p", "faint");
+      node.append(go, under);
+      return (next) => {
+        slot = next;
+        go.textContent = slot.label;
+        under.textContent = `${slot.detail} · I ask in my chat first`;
+      };
+    },
+
+    // The word says how it is; the mark's shape differs too, not only its
+    // color.
+    status(node) {
+      const list = el("ul");
+      node.append(list);
+      const marks = { good: "✓", warn: "!", bad: "✕", unknown: "?" };
+      return ({ items }) =>
+        list.replaceChildren(
+          ...items.map((item) => {
+            const row = el("li", item.tone);
+            const mark = el("span", "mark", marks[item.tone]);
+            mark.setAttribute("aria-hidden", "true");
+            const text = el("span", "what");
+            text.append(el("strong", "", item.label));
+            if (item.detail) text.append(el("span", "faint", item.detail));
+            row.append(mark, text, el("span", "state", item.state));
+            return row;
+          }),
+        );
     },
 
     countdown(node) {
@@ -548,6 +590,304 @@
     };
   }
 
+  // ───────────── the user's own lists ─────────────
+
+  const push = (text, run, title = "") => {
+    const button = el("button", "", text);
+    button.type = "button";
+    if (title) {
+      button.title = title;
+      button.setAttribute("aria-label", title);
+    }
+    button.addEventListener("click", () => run(button));
+    return button;
+  };
+
+  // A box that hands on what is typed and is empty again once it is saved.
+  function entry(hint, label, save, word = "Add") {
+    const form = el("form", "entry");
+    const input = el("input");
+    input.type = "text";
+    input.maxLength = 300;
+    input.placeholder = hint;
+    input.setAttribute("aria-label", label);
+    const go = el("button", "", word);
+    go.setAttribute("aria-label", label);
+    form.append(input, go);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const text = input.value.trim();
+      if (text && (await save(text)) && input.value.trim() === text) input.value = "";
+    });
+    return { form, input };
+  }
+
+  function log(node, id, tools) {
+    let slot = null;
+    const big = el("p", "big");
+    big.setAttribute("aria-live", "polite");
+    const track = el("div", "track");
+    const fill = el("span");
+    track.append(fill);
+    const taps = el("div", "taps");
+    const typed = entry("", "What to add", (text) => tools.touch(slot.at, { what: "add", text }));
+    const last = el("p", "last");
+    const words = el("span", "faint");
+    const back = push("Undo", () => tools.touch(slot.at, { what: "untap" }), "Take the newest entry back");
+    last.append(words, back);
+    node.append(big, track, taps, typed.form, last);
+    let labels = "";
+    return (next) => {
+      slot = next;
+      big.replaceChildren(el("strong", "", slot.total), el("span", "", slot.detail));
+      track.hidden = slot.share === null;
+      fill.style.width = `${Math.min(slot.share ?? 0, 1) * 100}%`;
+      track.classList.toggle("whole", (slot.share ?? 0) >= 1);
+      typed.input.placeholder = slot.hint;
+      // The buttons stay, so that a second tap finds the same one.
+      if (labels !== slot.taps.join("\n")) {
+        labels = slot.taps.join("\n");
+        taps.replaceChildren(
+          ...slot.taps.map((label, tap) => push(label, () => tools.touch(slot.at, { what: "tap", tap }))),
+        );
+      }
+      taps.hidden = !slot.taps.length;
+      last.hidden = !slot.last;
+      words.textContent = slot.last;
+    };
+  }
+
+  function finder(node, id, tools) {
+    let slot = null;
+    const tabs = el("div", "tabs");
+    tabs.setAttribute("role", "group");
+    tabs.setAttribute("aria-label", "Show only");
+    const input = el("input");
+    input.type = "search";
+    input.maxLength = 200;
+    input.placeholder = "Search";
+    input.setAttribute("aria-label", "Search in this");
+    const count = el("span", "faint");
+    count.setAttribute("aria-live", "polite");
+    node.append(tabs, input, count);
+    let wait = null;
+    const find = (tab) => {
+      clearTimeout(wait);
+      tools.find(tab, input.value.trim());
+    };
+    input.addEventListener("input", () => {
+      clearTimeout(wait);
+      wait = setTimeout(() => find(slot.tab), 200);
+    });
+    let names = "";
+    return (next) => {
+      slot = next;
+      if (document.activeElement !== input) input.value = slot.text;
+      input.hidden = !slot.search;
+      tabs.hidden = !slot.tabs.length;
+      if (names !== slot.tabs.join("\n")) {
+        names = slot.tabs.join("\n");
+        tabs.replaceChildren(
+          ...["", ...slot.tabs].map((tab) => {
+            const button = push(tab || "All", () => find(tab));
+            button.dataset.tab = tab;
+            return button;
+          }),
+        );
+      }
+      for (const button of tabs.children) {
+        button.setAttribute("aria-pressed", button.dataset.tab === slot.tab);
+      }
+      count.textContent = slot.text || slot.tab ? `${slot.found} found` : "";
+    };
+  }
+
+  // ───────────── a kanban board ─────────────
+
+  function kanban(node, id, tools) {
+    const lanes = el("div", "lanes");
+    const note = el("p", "faint");
+    node.append(lanes, note);
+    let slot = null;
+    let shown = []; // the lanes as they are drawn, moved cards and all
+    let moving = null;
+    let focus = null;
+
+    const laneOf = (key) => shown.findIndex((lane) => lane.cards.some((card) => card.key === key));
+    async function move(key, lane, before = null) {
+      const from = laneOf(key);
+      const to = shown.findIndex((one) => one.name === lane);
+      if (from < 0 || to < 0) return;
+      // Dropped where it was.
+      const cards = shown[from].cards;
+      const at = cards.findIndex((card) => card.key === key);
+      if (from === to && (!slot.own || before === key || (cards[at + 1]?.key ?? null) === before)) return;
+      focus = key;
+      await tools.touch(slot.at, { what: "move", key, lane, before });
+    }
+
+    // Dragged with the pointer: the card goes along, a line shows where it
+    // lands.
+    function grab(event, face, card) {
+      if (event.button || event.target.closest("button")) return;
+      const start = { x: event.clientX, y: event.clientY };
+      const box = face.getBoundingClientRect();
+      const mark = el("li", "mark");
+      let ghost = null;
+      let drop = null;
+      const steer = (move) => {
+        const [dx, dy] = [move.clientX - start.x, move.clientY - start.y];
+        if (!ghost) {
+          if (Math.hypot(dx, dy) < 6) return;
+          moving = card.key;
+          ghost = face.cloneNode(true);
+          ghost.classList.add("ghost");
+          ghost.style.width = `${box.width}px`;
+          node.append(ghost);
+          face.classList.add("lifted");
+        }
+        const home = node.getBoundingClientRect();
+        // The sheet may be scaled, its insides are not.
+        const scale = home.width / node.offsetWidth || 1;
+        ghost.style.transform = `translate(${(box.left - home.left + dx) / scale}px, ${(box.top - home.top + dy) / scale}px)`;
+        const under = [...lanes.children].find((lane) => {
+          const place = lane.getBoundingClientRect();
+          return move.clientX >= place.left && move.clientX <= place.right;
+        });
+        drop = null;
+        mark.remove();
+        if (!under) return;
+        const cards = [...under.querySelectorAll("li.card")].filter((one) => one !== face);
+        const next = slot.own && cards.find((one) => {
+          const place = one.getBoundingClientRect();
+          return move.clientY < place.top + place.height / 2;
+        });
+        under.querySelector("ul").insertBefore(mark, next || null);
+        drop = { lane: under.dataset.lane, before: next ? next.dataset.key : null };
+      };
+      const end = (done) => {
+        removeEventListener("pointermove", steer);
+        removeEventListener("pointerup", up);
+        removeEventListener("pointercancel", stop);
+        removeEventListener("keydown", escape, true);
+        ghost?.remove();
+        mark.remove();
+        face.classList.remove("lifted");
+        moving = null;
+        if (done && drop) move(card.key, drop.lane, drop.before);
+        else if (ghost) show();
+      };
+      const up = () => end(true);
+      const stop = () => end(false);
+      const escape = (key) => {
+        if (key.key !== "Escape" || !ghost) return;
+        key.stopPropagation();
+        stop();
+      };
+      addEventListener("pointermove", steer);
+      addEventListener("pointerup", up);
+      addEventListener("pointercancel", stop);
+      addEventListener("keydown", escape, true);
+    }
+
+    function keys(event, card) {
+      if (event.target !== event.currentTarget) return;
+      const lane = laneOf(card.key);
+      const cards = shown[lane].cards;
+      const at = cards.findIndex((one) => one.key === card.key);
+      const go = {
+        ArrowLeft: () => lane > 0 && move(card.key, shown[lane - 1].name),
+        ArrowRight: () => lane < shown.length - 1 && move(card.key, shown[lane + 1].name),
+        ArrowUp: () => slot.own && at > 0 && move(card.key, shown[lane].name, cards[at - 1].key),
+        ArrowDown: () =>
+          slot.own && at < cards.length - 1 && move(card.key, shown[lane].name, cards[at + 2]?.key ?? null),
+        Delete: () => slot.own && tools.touch(slot.at, { what: "drop", key: card.key }),
+      }[event.key];
+      if (!go) return;
+      event.preventDefault();
+      event.stopPropagation();
+      go();
+    }
+
+    function draw(card) {
+      const face = el("li", "card");
+      face.tabIndex = 0;
+      face.dataset.key = card.key;
+      face.setAttribute("aria-label", [card.title, card.detail, card.value].filter(Boolean).join(", "));
+      face.title = "Drag it, or move it with the arrow keys";
+      face.append(el("strong", "", card.title));
+      if (card.detail) face.append(el("span", "faint", card.detail));
+      if (card.value) face.append(el("span", "value", card.value));
+      if (slot.own) {
+        face.append(push("×", () => tools.touch(slot.at, { what: "drop", key: card.key }), `Take off ${card.title}`));
+      }
+      face.addEventListener("pointerdown", (event) => grab(event, face, card));
+      face.addEventListener("keydown", (event) => keys(event, card));
+      return face;
+    }
+
+    const boxes = new Map(); // lane -> its box to add a card
+    function adding(name) {
+      if (!boxes.has(name)) {
+        boxes.set(name, entry("Add a card", `Add a card to ${name}`, (text) => {
+          focus = null;
+          return tools.touch(slot.at, { what: "add", text, lane: name });
+        }, "+"));
+      }
+      return boxes.get(name).form;
+    }
+
+    function show() {
+      const typing = lanes.contains(document.activeElement) && document.activeElement.matches("input")
+        ? document.activeElement : null;
+      const caret = typing?.selectionStart;
+      const card = lanes.contains(document.activeElement) && document.activeElement.dataset.key;
+      const across = lanes.scrollLeft;
+      lanes.replaceChildren(
+        ...shown.map((lane) => {
+          const column = el("section", "lane");
+          column.dataset.lane = lane.name;
+          const top = el("h4", "", lane.name);
+          top.append(el("span", "faint", String(lane.cards.length)));
+          const list = el("ul");
+          list.append(...lane.cards.map(draw));
+          column.append(top, list);
+          if (slot.own) column.append(adding(lane.name));
+          return column;
+        }),
+      );
+      lanes.scrollLeft = across;
+      const wanted = focus ?? card;
+      if (typing?.isConnected) {
+        typing.focus();
+        typing.setSelectionRange(caret, caret);
+      } else if (wanted) {
+        [...lanes.querySelectorAll("li.card")].find((one) => one.dataset.key === wanted)?.focus();
+      }
+      focus = null;
+    }
+
+    return (next, sheet) => {
+      slot = next;
+      const carried = slot.own ? {} : (sheet.edits?.carried?.[slot.at] ?? {});
+      shown = slot.lanes.map((lane) => ({ name: lane.name, cards: [] }));
+      let moved = 0;
+      for (const lane of slot.lanes) {
+        for (const card of lane.cards) {
+          const to = shown.find((one) => one.name === carried[card.key]);
+          if (to && to.name !== lane.name) moved += 1;
+          (to ?? shown.find((one) => one.name === lane.name)).cards.push(card);
+        }
+      }
+      note.hidden = slot.own;
+      const count = moved === 1 ? "1 card is" : `${moved} cards are`;
+      note.textContent = moved
+        ? `${count} moved only on this sheet. Nothing changed in ${slot.source}.`
+        : `Moving a card changes only this sheet, not ${slot.source}.`;
+      if (!moving) show();
+    };
+  }
+
   // ───────────── the piece ─────────────
 
   function build(id, tools) {
@@ -558,13 +898,14 @@
     return {
       node,
       update({ piece }, sheet, label) {
-        const key = JSON.stringify([piece, label]);
+        const key = JSON.stringify([piece, label, piece.kind === "kanban" && sheet.edits?.carried]);
         if (key === shown) return;
         shown = key;
         if (kind !== piece.kind) {
           kind = piece.kind;
           node.replaceChildren();
-          node.className = `piece ${kind}`;
+          // "log" is what the view of log files is called.
+          node.className = `piece ${kind === "log" ? "tally" : kind}`;
           draw = kinds[kind]?.(node, id, tools);
         }
         draw?.(piece, sheet, label);

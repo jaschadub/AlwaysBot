@@ -2,7 +2,7 @@
 //! table", "only five". What is understood here needs no brain. The whole
 //! message has to be such a change, so that nothing else is taken for one.
 
-use super::{data, Item, Kind, Piece, Size, MAX_SHOWN};
+use super::{data, Item, Kind, Piece, Size, Source, MAX_SHOWN};
 
 const NUMBERS: [&str; 13] = [
     "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
@@ -27,6 +27,8 @@ pub fn kind(word: &str) -> Option<Kind> {
         "timeline" => Kind::Timeline,
         "calendar" | "heat map" | "heatmap" => Kind::Calendar,
         "budget" => Kind::Budget,
+        "kanban" | "kanban board" | "lanes" => Kind::Kanban,
+        "status" | "status lights" | "lights" => Kind::Status,
         _ => return None,
     })
 }
@@ -49,6 +51,8 @@ pub fn shape(item: &Item, text: &str, fields: &[String], own: bool) -> Option<(I
     size(item, clean)
         .or_else(|| order(item, clean, fields))
         .or_else(|| how_many(item, clean, own))
+        .or_else(|| board(item, clean, fields))
+        .or_else(|| finding(item, clean, fields))
         .or_else(|| drawn_as(item, clean))
         .or_else(|| pace(item, clean))
         .or_else(|| own.then(|| rename(item, text, clean)).flatten())
@@ -199,6 +203,74 @@ fn how_many(item: &Item, text: &str, own: bool) -> Option<(Item, String)> {
     Some((next, format!("only {n}")))
 }
 
+/// "As a kanban board by status", "group by stage".
+fn board(item: &Item, text: &str, fields: &[String]) -> Option<(Item, String)> {
+    let starts = [
+        "group by ",
+        "group it by ",
+        "group them by ",
+        "columns by ",
+        "as a kanban board by ",
+        "make it a kanban board by ",
+        "show it as a kanban board by ",
+        "as kanban by ",
+    ];
+    let name = starts.iter().find_map(|start| text.strip_prefix(start))?;
+    let field = data::field(fields, name.strip_prefix("the ").unwrap_or(name))?;
+    let mut next = with_list(item, Kind::Kanban);
+    let piece = next.pieces.iter_mut().find(|p| p.kind == Kind::Kanban)?;
+    piece.by = field;
+    piece.lanes.clear();
+    Some((next, format!("in columns by {name}")))
+}
+
+/// "Add a search box", "tabs by genre", "no tabs".
+fn finding(item: &Item, text: &str, fields: &[String]) -> Option<(Item, String)> {
+    let mut next = item.clone();
+    match text {
+        "add a search box" | "add search" | "add a search" | "search box" | "with a search box"
+        | "with search" | "let me search" | "make it searchable" => {
+            next.search = true;
+            return Some((next, "with a search box".to_string()));
+        }
+        "no search"
+        | "without search"
+        | "no search box"
+        | "without the search box"
+        | "remove the search box"
+        | "hide the search box"
+        | "remove search" => {
+            next.search = false;
+            return item
+                .search
+                .then(|| (next, "without the search box".to_string()));
+        }
+        "no tabs" | "without tabs" | "remove the tabs" | "hide the tabs" | "without the tabs"
+        | "no filter" | "remove the filter" => {
+            next.tabs.clear();
+            let had = !item.tabs.is_empty();
+            return had.then(|| (next, "without tabs".to_string()));
+        }
+        _ => {}
+    }
+    let starts = [
+        "tabs by ",
+        "tabs for ",
+        "add tabs by ",
+        "add tabs for ",
+        "with tabs by ",
+        "with tabs for ",
+        "filter by ",
+        "let me filter by ",
+        "add a filter by ",
+        "add a filter for ",
+    ];
+    let name = starts.iter().find_map(|start| text.strip_prefix(start))?;
+    let name = name.strip_prefix("the ").unwrap_or(name);
+    next.tabs = data::field(fields, name)?;
+    Some((next, format!("tabs by {name}")))
+}
+
 fn drawn_as(item: &Item, text: &str) -> Option<(Item, String)> {
     let name = [
         "show it as ",
@@ -224,13 +296,18 @@ fn drawn_as(item: &Item, text: &str) -> Option<(Item, String)> {
 /// `item` with its records shown as `kind` in place of how they were.
 pub fn with_list(item: &Item, kind: Kind) -> Item {
     let mut next = item.clone();
-    let at = next.pieces.iter().position(|piece| piece.kind.lists());
+    let first = |piece: &Piece| piece.kind.lists() && !piece.second;
+    let at = next.pieces.iter().position(first);
     let mut piece = at
         .map(|at| next.pieces[at].clone())
         .unwrap_or_else(|| Piece::new(kind));
     piece.kind = kind;
     // Another kind picks its own columns and says what it is by itself.
     piece.columns.clear();
+    // The records of the user's own list of cards.
+    if kind == Kind::Kanban && matches!(item.source, Source::Mine { .. }) && piece.by.is_empty() {
+        piece.by = "lane".to_string();
+    }
     match at {
         Some(at) => next.pieces[at] = piece,
         None => next.pieces.push(piece),

@@ -487,3 +487,370 @@ fn a_wall_of_pictures_shows_the_price() {
     let without = json!({"kind": "pictures", "value": draw::NOTHING});
     assert_eq!(badge(without, json!("$24")), "");
 }
+
+// --- Pieces that do something ------------------------------------------------------
+
+fn one_drawn(parts: &[(String, Slot)]) -> &Drawn {
+    let found = parts.iter().find_map(|(_, slot)| match slot {
+        Slot::Piece { piece } => Some(piece),
+        _ => None,
+    });
+    found.expect("a piece")
+}
+
+#[test]
+fn a_log_adds_up_the_day() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let item = maker::quick("water tracker").unwrap();
+    item.check().unwrap();
+    // Before the first tap there is something to tap.
+    let empty = draw(&item, &json!([]), noon());
+    let Drawn::Log {
+        taps, total, share, ..
+    } = one_drawn(&empty)
+    else {
+        panic!("{empty:?}")
+    };
+    assert_eq!((taps.len(), total.as_str(), *share), (2, "0", Some(0.0)));
+    assert_eq!(empty.len(), 1, "{empty:?}");
+    for hour in [1, 2, 30] {
+        let at = noon() - chrono::Duration::hours(hour);
+        own::log(home, "water", "water", "2", at).unwrap();
+    }
+    let parts = draw(&item, &own::read(home, "water").unwrap(), noon());
+    let Drawn::Log {
+        total,
+        detail,
+        share,
+        last,
+        ..
+    } = one_drawn(&parts)
+    else {
+        panic!("{parts:?}")
+    };
+    assert_eq!((total.as_str(), *share), ("4", Some(0.5)));
+    assert_eq!(detail, "of 8 glasses today");
+    assert!(last.starts_with("water, 2, "), "{last}");
+    let Slot::Chart { points, .. } = &parts[1].1 else {
+        panic!("{parts:?}")
+    };
+    let days: Vec<(&str, f64)> = points.iter().map(|p| (p.label.as_str(), p.value)).collect();
+    assert_eq!(days, [("Dec 27", 2.0), ("Dec 28", 4.0)]);
+}
+
+#[test]
+fn what_adds_up_counts_more_than_is_shown() {
+    let rows: Vec<Value> = (0..200)
+        .map(|n| json!({"what": format!("Thing {n}"), "amount": 1}))
+        .collect();
+    let sum = Piece {
+        value: "amount".to_string(),
+        how: How::Sum,
+        ..Piece::new(Kind::Number)
+    };
+    let mut item = Item::new(
+        "Test",
+        Source::Mine {
+            list: "test".into(),
+        },
+        vec![sum],
+    );
+    let value = |item: &Item| match one_drawn(&draw(item, &json!(rows), noon())) {
+        Drawn::Number { value, .. } => value.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(value(&item), "200");
+    item.show = 5;
+    assert_eq!(value(&item), "5");
+}
+
+#[test]
+fn what_is_typed_into_a_log_has_one_amount() {
+    for (text, what, amount) in [
+        ("lunch 12.50", "lunch", "12.5"),
+        ("$12.50 lunch with Sam", "lunch with Sam", "12.5"),
+        ("2 coffees 7.40", "2 coffees", "7.4"),
+        ("walk", "walk", ""),
+        ("30", "", "30"),
+    ] {
+        let (w, a) = live::typed(text).unwrap();
+        assert_eq!((w.as_str(), a.as_str()), (what, amount), "{text}");
+    }
+    assert!(live::typed("  ").is_none());
+}
+
+#[test]
+fn any_card_becomes_a_kanban_board() {
+    let rows = json!([
+        {"title": "Fix the door", "status": "open", "who": "Ann"},
+        {"title": "Paint", "status": "doing", "who": "Ben"},
+        {"title": "Call the bank", "status": "open", "who": "Cy"},
+        {"title": "Sweep", "status": "", "who": "Di"}
+    ]);
+    let table = sample(&rows, vec![Piece::new(Kind::Table)]);
+    let fields = data::fields(&data::records(&rows, ""));
+    let (item, _) = shape::shape(&table, "as a kanban board", &fields, false).unwrap();
+    let parts = drawn(&item);
+    let Drawn::Kanban { lanes, own, .. } = one_drawn(&parts) else {
+        panic!("{parts:?}")
+    };
+    assert!(!own);
+    let names: Vec<(&str, usize)> = lanes
+        .iter()
+        .map(|l| (l.name.as_str(), l.cards.len()))
+        .collect();
+    assert_eq!(names, [("open", 2), ("doing", 1), ("Other", 1)]);
+    assert_eq!(lanes[0].cards[0].key, "Fix the door");
+    let (by_who, said) = shape::shape(&item, "group by who", &fields, true).unwrap();
+    assert_eq!(
+        (by_who.pieces[0].by.as_str(), said.as_str()),
+        ("who", "in columns by who")
+    );
+}
+
+#[test]
+fn a_kanban_board_of_ones_own_starts_empty() {
+    let item =
+        maker::quick("make me a kanban board for the house with To do, Paint and Done").unwrap();
+    assert_eq!(item.name, "House");
+    assert_eq!(
+        item.source,
+        Source::Mine {
+            list: "house".into()
+        }
+    );
+    let parts = draw(&item, &json!([]), noon());
+    let Drawn::Kanban { lanes, own, .. } = one_drawn(&parts) else {
+        panic!("{parts:?}")
+    };
+    let names: Vec<&str> = lanes.iter().map(|l| l.name.as_str()).collect();
+    assert!(own);
+    assert_eq!(names, ["To do", "Paint", "Done"]);
+
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    for (card, lane) in [("Wall", "Paint"), ("Lamp", "")] {
+        own::add(home, "house", own::CARDS, &[("card", card), ("lane", lane)]).unwrap();
+    }
+    let parts = draw(&item, &own::read(home, "house").unwrap(), noon());
+    let Drawn::Kanban { lanes, .. } = one_drawn(&parts) else {
+        panic!("{parts:?}")
+    };
+    // A card without a column is in the first one.
+    assert_eq!(lanes[0].cards[0].title, "Lamp");
+    assert_eq!(lanes[1].cards[0].title, "Wall");
+    let plain = maker::quick("a kanban board").unwrap();
+    assert_eq!(plain.name, "Kanban board");
+    assert!(maker::quick("kanban board of my GitHub issues").is_none());
+    assert!(maker::quick("show my records as a kanban board").is_none());
+}
+
+#[test]
+fn tabs_and_words_find_what_is_not_shown() {
+    let rows: Vec<Value> = (0..100)
+        .map(|n| json!({"title": format!("Record {n}"), "genre": if n % 10 == 0 { "Jazz" } else { "Rock" }}))
+        .collect();
+    let mut item = Item::new(
+        "Records",
+        Source::File {
+            path: "/x.csv".into(),
+        },
+        vec![Piece::new(Kind::Table)],
+    );
+    let fields = vec!["title".to_string(), "genre".to_string()];
+    item = shape::shape(&item, "tabs by genre", &fields, true)
+        .unwrap()
+        .0;
+    item = shape::shape(&item, "add a search box", &fields, true)
+        .unwrap()
+        .0;
+    let value = json!(rows);
+    let look = |tab: &str, text: &str| {
+        let found = live::Found {
+            tab: tab.into(),
+            text: text.into(),
+        };
+        let seen = draw::Seen {
+            answer: Some(&value),
+            found: Some(&found),
+            ..Default::default()
+        };
+        let parts = draw::draw_all(&item, seen, noon());
+        let Drawn::Finder { tabs, found, .. } = one_drawn(&parts) else {
+            panic!("{parts:?}")
+        };
+        (tabs.clone(), *found, parts.len())
+    };
+    assert_eq!(
+        look("", ""),
+        (vec!["Rock".to_string(), "Jazz".to_string()], 100, 2)
+    );
+    assert_eq!(look("Jazz", "").1, 10);
+    assert_eq!(look("Jazz", "record 90").1, 1);
+    // A tab that is gone hides nothing.
+    assert_eq!(look("Polka", "").1, 100);
+    let (_, none, parts) = look("Jazz", "nothing like it");
+    assert_eq!((none, parts), (0, 2));
+    let (plain, _) = shape::shape(&item, "no tabs", &fields, true).unwrap();
+    assert!(plain.tabs.is_empty() && plain.search);
+}
+
+#[test]
+fn two_sources_are_on_one_card() {
+    let mut item = maker::quick("track my expenses").unwrap();
+    item.second = Some(Second {
+        source: Source::Calendar {},
+        list: String::new(),
+        sort: "when".into(),
+        show: 3,
+    });
+    item.pieces.push(Piece {
+        label: "Coming up".into(),
+        title: "title".into(),
+        when: "when".into(),
+        second: true,
+        ..Piece::new(Kind::Timeline)
+    });
+    item.check().unwrap();
+    let spent = json!([{"id": "1", "when": "2026-12-28 10:00", "what": "Bus", "amount": 3}]);
+    let days = json!([{"title": "Dentist", "when": "2026-12-30 09:00"}]);
+    let with = |second| {
+        let seen = draw::Seen {
+            answer: Some(&spent),
+            second,
+            ..Default::default()
+        };
+        draw::draw_all(&item, seen, noon())
+    };
+    let labels: Vec<String> = with(Some(Ok(&days))).into_iter().map(|(l, _)| l).collect();
+    assert_eq!(labels, ["", "What it went on", "Coming up"]);
+    let waiting = with(Some(Err("the calendar is not set up")));
+    assert_eq!(
+        waiting[2].1,
+        Slot::Text {
+            text: "the calendar is not set up".into()
+        }
+    );
+    assert_eq!(item.sources().len(), 2);
+    item.second = None;
+    assert!(item.check().is_err(), "a piece shows what is not there");
+}
+
+#[test]
+fn a_button_says_what_it_really_does() {
+    let text = r#"{"item":1,"name":"Lamp","source":{"from":"nothing"},"pieces":[
+        {"kind":"button","label":"Nice weather","run":{"do":"home","device":"Front door","act":"unlock"}}]}"#;
+    let item = Item::read(text).unwrap();
+    let parts = draw(&item, &Value::Null, noon());
+    let Drawn::Button { label, detail, .. } = one_drawn(&parts) else {
+        panic!("{parts:?}")
+    };
+    assert_eq!(
+        (label.as_str(), detail.as_str()),
+        ("Nice weather", "Home Assistant: unlock Front door")
+    );
+    for bad in [
+        r#"{"kind":"button","label":"x"}"#,
+        r#"{"kind":"button","run":{"do":"home","device":"x","act":"explode"}}"#,
+        r#"{"kind":"button","run":{"do":"shell","command":"rm"}}"#,
+        r#"{"kind":"log","taps":[{"label":"x"}]}"#,
+    ] {
+        let text =
+            format!(r#"{{"item":1,"name":"x","source":{{"from":"nothing"}},"pieces":[{bad}]}}"#);
+        assert!(Item::read(&text).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_button_for_a_device_needs_no_brain() {
+    let device = |id: &str, name: &str| crate::home::Device {
+        id: id.into(),
+        name: name.into(),
+        area: String::new(),
+        class: String::new(),
+        may: crate::home::May::Use,
+        ask: false,
+    };
+    let home = crate::home::Home {
+        devices: vec![
+            device("light.lamp", "Lamp"),
+            device("light.desk", "Desk lamp"),
+        ],
+        ..Default::default()
+    };
+    let item = maker::home_button("make me a button that turns off the desk lamp", &home).unwrap();
+    assert_eq!(item.name, "Desk lamp off");
+    assert_eq!(
+        item.pieces[0].run,
+        Some(Action::Home {
+            device: "light.desk".into(),
+            act: "off".into(),
+            value: None
+        })
+    );
+    assert!(maker::home_button("a button that turns off the oven", &home).is_none());
+    assert!(maker::home_button("which button turns off the lamp", &home).is_none());
+}
+
+#[test]
+fn lights_read_the_usual_words() {
+    use live::{lit, Lit};
+    for (state, tone) in [
+        ("up", Lit::Good),
+        ("200", Lit::Good),
+        ("503", Lit::Bad),
+        ("Not running", Lit::Bad),
+        ("build failed", Lit::Bad),
+        ("degraded", Lit::Warn),
+        ("blue", Lit::Unknown),
+        ("", Lit::Unknown),
+    ] {
+        assert_eq!(lit(state), tone, "{state}");
+    }
+    let item = maker::quick("status lights for example.com, nas:22 and ~/Backups").unwrap();
+    let Source::Checks { checks } = &item.source else {
+        panic!()
+    };
+    let what: Vec<(&str, usize)> = checks.iter().map(|c| (c.what.as_str(), c.hours)).collect();
+    assert_eq!(
+        what,
+        [("https://example.com", 0), ("nas:22", 0), ("~/Backups", 26)]
+    );
+    assert!(item.source.question().1.contains("nas:22"));
+    let rows = json!([{"name": "Blog", "state": "up", "ms": 80}, {"name": "NAS", "state": "down", "ms": 0}]);
+    let parts = drawn(&sample(&rows, vec![Piece::new(Kind::Status)]));
+    let Drawn::Status { items } = one_drawn(&parts) else {
+        panic!("{parts:?}")
+    };
+    assert_eq!((items[1].label.as_str(), items[1].tone), ("NAS", Lit::Bad));
+}
+
+#[test]
+fn a_brain_can_use_the_new_pieces() {
+    let answer = r#"{"name": "Day", "source": {"from": "mine", "list": "My Mood!"}, "search": true,
+        "second": {"source": {"from": "calendar"}, "show": 5},
+        "pieces": [{"kind": "log", "taps": ["Good", {"label": "Bad", "amount": 1}], "goal": 3},
+                   {"kind": "timeline", "title": "title", "when": "when", "second": true},
+                   {"kind": "button", "label": "Tell", "run": {"do": "tool", "tool": "post", "arguments": {"a": 1}}}]}"#;
+    let Ok(Answer::Item(item)) = maker::read(answer) else {
+        panic!("{:?}", maker::read(answer))
+    };
+    assert_eq!(
+        item.source,
+        Source::Mine {
+            list: "my-mood".into()
+        }
+    );
+    assert!(item.search && item.pieces[1].second);
+    assert_eq!(item.pieces[0].taps.len(), 2);
+    assert_eq!(
+        item.pieces[2].run,
+        Some(Action::Tool {
+            tool: "post".into(),
+            arguments: "{\"a\":1}".into()
+        })
+    );
+    let bad = r#"{"name": "x", "source": {"from": "rates", "quotes": "EUR"}, "pieces": [{"kind": "log"}]}"#;
+    assert!(maker::read(bad).is_err(), "rates cannot be logged to");
+}

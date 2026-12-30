@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use alwaysbot_core::approval::Standing;
 use alwaysbot_core::canvas::feeds::Trouble;
 use alwaysbot_core::canvas::item::maker::{self, Answer, Sources};
-use alwaysbot_core::canvas::item::{data, draw, Coin, Item, Source};
+use alwaysbot_core::canvas::item::{data, draw, own, Check, Coin, Item, Looks, Source};
 use alwaysbot_core::canvas::panel::news::{self, Headline};
 use alwaysbot_core::paths::{expand_home, Paths};
 use alwaysbot_core::{links, skills};
@@ -72,6 +72,19 @@ pub fn fetch(paths: &Paths, source: &Source) -> Result<Value, Trouble> {
             run(&mut |r| r.block_on(rates(FRANKFURTER, base, quotes)))
         }
         Source::Sample { rows } => Ok(Value::Array(rows.clone())),
+        Source::Mine { list } => Ok(own::read(&paths.home, list)?),
+        Source::Calendar {} => {
+            let config =
+                alwaysbot_core::Config::load(&paths.config()).map_err(|e| e.to_string())?;
+            let sources = brief::Live::new(&paths.home);
+            let now = chrono::Local::now();
+            run(&mut |r| {
+                let read = crate::watch::calendar_records(&config, &sources, now);
+                r.block_on(read).map_err(Trouble::from)
+            })
+        }
+        Source::Checks { checks } => run(&mut |r| Ok(r.block_on(looked_after(checks)))),
+        Source::Nothing {} => Ok(json!([])),
     }
 }
 
@@ -92,10 +105,16 @@ fn ask_tool(
 /// Runs a skill's command in its sandbox, which the command line program
 /// has.
 fn ask_skill(skill: &str, command: &str) -> Result<Value, String> {
+    let out = skill_command("look", skill, command)?;
+    Ok(data::read(&String::from_utf8_lossy(&out)))
+}
+
+/// `how` is `look`, or `press` once the user said yes to this very command.
+pub(crate) fn skill_command(how: &str, skill: &str, command: &str) -> Result<Vec<u8>, String> {
     let program = alwaysbot_core::program::command_line()
         .ok_or("the `alwaysbot` command line program, which runs skills, was not found")?;
     let mut child = std::process::Command::new(program)
-        .args(["skills", "look", skill, command])
+        .args(["skills", how, skill, command])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -139,7 +158,7 @@ fn ask_skill(skill: &str, command: &str) -> Result<Value, String> {
             "the skill {skill} answered too much; ask it for less"
         ));
     }
-    Ok(data::read(&String::from_utf8_lossy(&out)))
+    Ok(out)
 }
 
 fn file(path: &Path) -> Result<Value, String> {
@@ -157,6 +176,105 @@ fn file(path: &Path) -> Result<Value, String> {
     }
     let bytes = std::fs::read(path).map_err(unread)?;
     Ok(data::read(&alwaysbot_core::canvas::text_of(&bytes)))
+}
+
+// --- Checks ------------------------------------------------------------------------
+
+/// How long one check may take, and from when on a site is slow.
+const CHECK_SECONDS: u64 = 10;
+const SLOW: Duration = Duration::from_secs(3);
+
+/// Whether each is there. Only that is asked: a site gets a request for its
+/// head, a port a connection that is closed again.
+async fn looked_after(checks: &[Check]) -> Value {
+    let mut all = Vec::new();
+    for check in checks {
+        let check = check.clone();
+        all.push(tokio::spawn(async move {
+            let (state, detail) = match check.looks() {
+                Some(Looks::Site) => site(&check.what).await,
+                Some(Looks::Port) => port(&check.what).await,
+                Some(Looks::File) => changed(&expand_home(&check.what), check.hours),
+                None => ("unknown", "not something I can check".to_string()),
+            };
+            json!({"name": check.called(), "state": state, "detail": detail, "what": check.what})
+        }));
+    }
+    let mut records = Vec::new();
+    for one in all {
+        records.extend(one.await.ok());
+    }
+    Value::Array(records)
+}
+
+async fn site(url: &str) -> (&'static str, String) {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(CHECK_SECONDS))
+        .user_agent(concat!("AlwaysBot/", env!("CARGO_PKG_VERSION")))
+        .redirect(reqwest::redirect::Policy::none())
+        .build();
+    let Ok(client) = client else {
+        return ("unknown", "it could not be asked".to_string());
+    };
+    let began = Instant::now();
+    match client.head(url).send().await {
+        Ok(answer) => {
+            let took = began.elapsed();
+            let status = answer.status();
+            // A site that turns this kind of question or a stranger down is
+            // there all the same.
+            let refused = matches!(status.as_u16(), 405 | 501);
+            if status.is_server_error() && !refused || matches!(status.as_u16(), 404 | 410) {
+                return ("down", format!("answered {}", status.as_u16()));
+            }
+            let state = if took > SLOW { "slow" } else { "up" };
+            (state, format!("{} ms", took.as_millis()))
+        }
+        Err(e) => ("down", brief::weather_why(&e)),
+    }
+}
+
+async fn port(what: &str) -> (&'static str, String) {
+    let began = Instant::now();
+    let connect = tokio::net::TcpStream::connect(what);
+    match tokio::time::timeout(Duration::from_secs(CHECK_SECONDS), connect).await {
+        Ok(Ok(_)) => ("up", format!("{} ms", began.elapsed().as_millis())),
+        Ok(Err(e)) => (
+            "down",
+            match e.kind() {
+                std::io::ErrorKind::ConnectionRefused => "refused the connection".to_string(),
+                _ => "could not be reached".to_string(),
+            },
+        ),
+        Err(_) => ("down", "did not answer".to_string()),
+    }
+}
+
+/// How long ago a file changed; for a folder, the newest thing in it.
+fn changed(path: &Path, hours: usize) -> (&'static str, String) {
+    let Ok(about) = std::fs::metadata(path) else {
+        return ("missing", "it is not there".to_string());
+    };
+    let mut newest = about.modified().ok();
+    if about.is_dir() {
+        let entries = std::fs::read_dir(path).into_iter().flatten().flatten();
+        let inside = entries.filter_map(|entry| entry.metadata().ok()?.modified().ok());
+        newest = inside.max().or(newest);
+    }
+    let Some(age) = newest.map(|at| at.elapsed().unwrap_or_default()) else {
+        return ("ok", "it is there".to_string());
+    };
+    let minutes = age.as_secs() / 60;
+    let ago = match minutes {
+        0 => "changed just now".to_string(),
+        1..=119 => format!("changed {minutes} min ago"),
+        120..=2879 => format!("changed {} hours ago", minutes / 60),
+        _ => format!("changed {} days ago", minutes / 1440),
+    };
+    match hours > 0 && minutes > hours as u64 * 60 {
+        true => ("old", ago),
+        false => ("ok", ago),
+    }
 }
 
 async fn body(host: &str, mut response: reqwest::Response) -> Result<Vec<u8>, Trouble> {
@@ -515,6 +633,13 @@ async fn rates(base: &str, from: &str, quotes: &[String]) -> Result<Value, Troub
 /// and turned-on tools that only read.
 pub fn sources(paths: &Paths, caller: &dyn Caller) -> Sources {
     let standing = Standing::load(&paths.standing_answers());
+    let acts = caller
+        .tools()
+        .into_iter()
+        .filter(|tool| tool.risky && standing.get(&tool.name) != Some(false))
+        .map(|tool| (tool.name, format!("{} of {}.", tool.tool, tool.server)))
+        .take(40)
+        .collect();
     let tools = caller
         .tools()
         .into_iter()
@@ -538,6 +663,7 @@ pub fn sources(paths: &Paths, caller: &dyn Caller) -> Sources {
     };
     Sources {
         tools,
+        acts,
         skills: skills
             .iter()
             .map(|skill| {
@@ -607,7 +733,7 @@ pub async fn design(brain: &dyn Brain, paths: &Paths, job: &Job) -> Result<Item,
             .await
             .map_err(|e| e.to_string())?;
         match maker::read(&said) {
-            Ok(Answer::Item(item)) => match may_use(paths, &item.source) {
+            Ok(Answer::Item(item)) => match usable(paths, &item) {
                 Ok(()) => return Ok(*item),
                 Err(why) => trouble = why,
             },
@@ -662,6 +788,17 @@ fn is_about(wish: &str, about: &str) -> bool {
         .any(|w| !COMMON.contains(&w.as_str()) && about.contains(w))
 }
 
+/// Whether everything an item reads and every button of it can be used.
+fn usable(paths: &Paths, item: &Item) -> Result<(), String> {
+    for source in item.sources() {
+        may_use(paths, source)?;
+    }
+    for run in item.pieces.iter().filter_map(|piece| piece.run.as_ref()) {
+        crate::press::question(paths, run)?;
+    }
+    Ok(())
+}
+
 /// Whether the source is there and only reads.
 pub fn may_use(paths: &Paths, source: &Source) -> Result<(), String> {
     match source {
@@ -695,6 +832,48 @@ mod tests {
     use super::*;
     use wiremock::matchers::{path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn checks_say_what_is_there() {
+        let server = MockServer::start().await;
+        Mock::given(path("/ok"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        Mock::given(path("/broken"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("backup.tar"), "x").unwrap();
+        let folder = dir.path().display().to_string();
+        let port = server.address().to_string();
+        let check = |what: String, hours| Check {
+            name: String::new(),
+            what,
+            hours,
+        };
+        let seen = looked_after(&[
+            check(format!("{}/ok", server.uri()), 0),
+            check(format!("{}/broken", server.uri()), 0),
+            check(port, 0),
+            check(folder.clone(), 24),
+            check(format!("{folder}/none"), 0),
+            check("127.0.0.1:1".to_string(), 0),
+        ])
+        .await;
+        let states: Vec<&str> = seen
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|one| one["state"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            states,
+            ["up", "down", "up", "ok", "missing", "down"],
+            "{seen}"
+        );
+    }
 
     #[tokio::test]
     async fn prices_come_with_their_past_and_what_is_held_stays_here() {

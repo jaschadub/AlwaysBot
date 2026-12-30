@@ -35,6 +35,7 @@ pub mod mcp;
 pub mod myserver;
 pub mod own_agent;
 pub mod pictures;
+pub mod press;
 pub mod store;
 pub mod switching;
 mod symbiont;
