@@ -376,12 +376,18 @@ impl Reader<'_> {
             .or_else(|| self::kind(name))
             .unwrap_or(Kind::Statement);
         let color = text(one, "risk_colour_en").unwrap_or_default();
-        let rank = match color.to_ascii_lowercase().as_str() {
+        let color = color.to_ascii_lowercase();
+        let rank = match color.as_str() {
             "red" => 0,
             "orange" => 1,
             "yellow" => 2,
             _ => 3,
         };
+        // Yellow, orange or red: how grave it is, by its own scale.
+        let mut name = super::feeds::capital(name);
+        if rank < 3 && !name.to_lowercase().contains(&color) {
+            name += &format!(" ({color})");
+        }
         let ends = moment(one, "event_end_datetime");
         let coords = [self.town.latitude, self.town.longitude]
             .map(short)
@@ -393,7 +399,7 @@ impl Reader<'_> {
         .ok()?;
         let alert = Alert {
             kind,
-            name: cut(&super::feeds::capital(name), MAX_NAME),
+            name: cut(&name, MAX_NAME),
             when: self.when(moment(one, "validity_datetime"), ends),
             from: self.service.name().to_string(),
             link: link.into(),
@@ -561,12 +567,12 @@ mod tests {
             json!([
                 {"alert_name_en": "special weather statement", "alert_type": "statement",
                  "status_en": "active", "expiration_datetime": "2026-12-31T10:00:00Z"},
-                {"alert_name_en": "yellow warning - rainfall", "alert_type": "warning",
+                {"alert_name_en": "rainfall warning", "alert_type": "warning",
                  "risk_colour_en": "yellow", "status_en": "continued",
                  "validity_datetime": "2026-12-30T10:00:00Z",
                  "event_end_datetime": "2026-12-31T01:00:00Z",
                  "expiration_datetime": "2026-12-31T10:00:00Z"},
-                {"alert_name_en": "orange warning - wind", "alert_type": "warning",
+                {"alert_name_en": "wind warning", "alert_type": "warning",
                  "risk_colour_en": "orange", "status_en": "active",
                  "expiration_datetime": "2026-12-31T10:00:00Z"},
                 {"alert_name_en": "snowfall warning", "alert_type": "warning",
@@ -580,8 +586,8 @@ mod tests {
         assert_eq!(
             told,
             [
-                ("Orange warning - wind", ""),
-                ("Yellow warning - rainfall", "until 6 PM"),
+                ("Wind warning (orange)", ""),
+                ("Rainfall warning (yellow)", "until 6 PM"),
                 ("Special weather statement", ""),
             ]
         );
