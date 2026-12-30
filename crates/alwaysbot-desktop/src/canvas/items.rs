@@ -12,6 +12,7 @@ use super::*;
 use alwaysbot_core::canvas::item::live::{self, Found};
 use alwaysbot_core::canvas::item::rule::{self, Aim, Rule};
 use alwaysbot_core::canvas::item::{own, Item};
+use alwaysbot_core::canvas::named;
 use alwaysbot_core::home::Home;
 use alwaysbot_core::watches::{Watch, WatchKind, Watches};
 
@@ -20,10 +21,28 @@ const TALKED_ABOUT: i64 = 60;
 /// How often the brain fits an item it designed to what its data has.
 const FITS: u8 = 2;
 
-/// The item in front, the fields of its data and the names in it, for what the user says in
-/// the chat, which has no window to ask.
-static FRONT: Mutex<Option<Front>> = Mutex::new(None);
-type Front = (Item, Vec<String>, Vec<String>);
+/// The sheets of the open board, the one in front first, for what the user
+/// says in the chat, which has no window to ask.
+static CARDS: Mutex<Vec<Card>> = Mutex::new(Vec::new());
+
+/// A sheet of the open board, as far as words can be about it.
+struct Card {
+    id: String,
+    title: String,
+    /// The item on it, its fields, and the names of its numbers.
+    item: Option<(Item, Vec<String>, Vec<String>)>,
+}
+
+impl Card {
+    /// Whether `text` changes its item, without a brain.
+    fn shaped_by(&self, text: &str, picked: bool) -> bool {
+        self.item.as_ref().is_some_and(|(item, fields, names)| {
+            let named = |wish: rule::Wish| names.iter().any(|name| rule::same(name, &wish.about));
+            shape::shape(item, text, fields, picked).is_some()
+                || rule::wish(text).is_some_and(named)
+        })
+    }
+}
 
 /// What the canvas holds for items.
 pub(super) struct Making {
@@ -123,14 +142,76 @@ impl Pick {
 
 /// Whether `text`, said anywhere, is about the item in front.
 pub(super) fn shapes_front(text: &str) -> bool {
-    let front = FRONT.lock().unwrap_or_else(|e| e.into_inner());
-    front.as_ref().is_some_and(|(item, fields, names)| {
-        let named = |wish: rule::Wish| names.iter().any(|name| rule::same(name, &wish.about));
-        shape::shape(item, text, fields, false).is_some() || rule::wish(text).is_some_and(named)
-    })
+    let cards = CARDS.lock().unwrap_or_else(|e| e.into_inner());
+    cards
+        .first()
+        .is_some_and(|card| card.shaped_by(text, false))
+}
+
+/// Whether an item is in front.
+pub(super) fn in_front() -> bool {
+    let cards = CARDS.lock().unwrap_or_else(|e| e.into_inner());
+    cards.first().is_some_and(|card| card.item.is_some())
+}
+
+/// What `text` does to a sheet that it calls by its name. `loose` is set
+/// for words typed on the canvas itself.
+pub(super) fn to_a_named_one(text: &str, loose: bool) -> Option<Ask> {
+    let cards = CARDS.lock().unwrap_or_else(|e| e.into_inner());
+    let titles = cards.iter().map(|card| card.title.as_str());
+    let (at, rest) = named::find(text, titles, loose)?;
+    let card = &cards[at];
+    // "Add the volume to the bitcoin card" is for the brain to work out.
+    let works = || card.item.is_some() && super::is_a_change(&rest);
+    let ask = if card.shaped_by(&rest, true) {
+        Ask::Shape(rest)
+    } else if let Some(ask) = named::does(&rest) {
+        ask
+    } else if works() {
+        Ask::Shape(rest)
+    } else {
+        return None;
+    };
+    Some(Ask::To(card.id.clone(), card.title.clone(), Box::new(ask)))
 }
 
 impl State {
+    pub(super) fn is_item(&self, id: &str) -> bool {
+        self.item(id).is_some()
+    }
+
+    pub(super) fn has_value(&self, id: &str) -> bool {
+        self.item(id).is_some_and(|item| self.value(item).is_some())
+    }
+
+    /// Whether the words, about this item, change it without a brain.
+    pub(super) fn can_shape(&self, id: &str, text: &str) -> bool {
+        let Some(item) = self.item(id) else {
+            return false;
+        };
+        let watched = |wish: rule::Wish| {
+            let names = self.value(item).map(|value| rule::known(value, &item.list));
+            names.is_some_and(|names| names.iter().any(|name| rule::same(name, &wish.about)))
+        };
+        shape::shape(item, text, &self.fields(item), true).is_some()
+            || rule::wish(text).is_some_and(watched)
+    }
+
+    /// Changes to pick for a sheet: for an item its own, for any other what
+    /// every sheet can do.
+    pub(super) fn ideas(&self, sheet: &Sheet) -> Vec<String> {
+        let mut ideas = match &sheet.origin {
+            Origin::Item { item, .. } => shape::ideas(item, &self.fields(item)),
+            _ => Vec::new(),
+        };
+        for idea in ["bigger", "smaller", "calmer colors"] {
+            if ideas.len() < 6 {
+                ideas.push(idea.to_string());
+            }
+        }
+        ideas
+    }
+
     fn item(&self, id: &str) -> Option<&Item> {
         match &self.shelf.board().sheet(id)?.origin {
             Origin::Item { item, .. } => Some(item),
@@ -152,14 +233,33 @@ impl State {
     /// Remembers what is in front, and whether there is a change to keep.
     pub(super) fn note_front(&self) {
         let board = self.shelf.board();
-        let front = board.front().and_then(|sheet| self.item(&sheet.id));
         let names = |item: &Item| {
             self.value(item)
                 .map(|value| rule::known(value, &item.list))
                 .unwrap_or_default()
         };
-        let front = front.map(|item| (item.clone(), self.fields(item), names(item)));
-        *FRONT.lock().unwrap_or_else(|e| e.into_inner()) = front;
+        // The one in front comes first.
+        let front = board.front().map(|sheet| sheet.id.clone());
+        let mut sheets: Vec<&Sheet> = board.sheets.iter().collect();
+        sheets.sort_by_key(|sheet| {
+            (
+                Some(&sheet.id) != front.as_ref(),
+                std::cmp::Reverse(sheet.z),
+            )
+        });
+        let cards = sheets.into_iter().map(|sheet| Card {
+            id: sheet.id.clone(),
+            title: sheet.title.clone(),
+            item: self
+                .item(&sheet.id)
+                .map(|item| (item.clone(), self.fields(item), names(item))),
+        });
+        // With none in front, "this" means none.
+        let cards = match front {
+            Some(_) => cards.collect(),
+            None => Vec::new(),
+        };
+        *CARDS.lock().unwrap_or_else(|e| e.into_inner()) = cards;
         let trying = board.looks.trial.is_some() || self.undecided().is_some();
         TRYING.store(trying, Ordering::Relaxed);
         *BOARDS.lock().unwrap_or_else(|e| e.into_inner()) = Boards {
@@ -571,11 +671,16 @@ fn put(app: &AppHandle, item: Item, kept: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// The item for `wish` that needs no designing, and whether it is one the
+/// user keeps.
+pub(super) fn at_once(wish: &str) -> Option<(Item, bool)> {
+    known(wish).or_else(|| Some((maker::quick(wish).or_else(|| button(wish))?, false)))
+}
+
 /// Starts a new item for `wish`: at once when it is a common one, or on a
 /// sheet that waits for the brain.
 pub(super) fn begin(app: &AppHandle, wish: &str) -> Result<(), String> {
-    let there = known(wish).or_else(|| Some((maker::quick(wish).or_else(|| button(wish))?, false)));
-    if let Some((item, kept)) = there {
+    if let Some((item, kept)) = at_once(wish) {
         return put(app, item, kept);
     }
     let id = change(app, |state| {
@@ -933,14 +1038,6 @@ impl State {
         let piece = item.pieces.get(at).ok_or("That piece is gone.")?;
         piece.run.clone().ok_or("That is no button.".to_string())
     }
-}
-
-/// Words typed in the item's own box. True when the brain works on it.
-#[tauri::command]
-pub fn canvas_shape(app: AppHandle, id: String, text: String) -> Result<bool, String> {
-    let busy = reshape(&app, &id, text.trim(), true)?;
-    freshen(&app);
-    Ok(busy)
 }
 
 /// Saves the item as a file to hand to somebody. Returns where it went.

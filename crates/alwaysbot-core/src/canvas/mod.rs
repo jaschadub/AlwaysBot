@@ -26,6 +26,7 @@
 
 pub mod agents;
 pub mod alerts;
+pub mod arrange;
 pub mod ask;
 pub mod board;
 pub mod boards;
@@ -33,12 +34,16 @@ pub mod chart;
 pub mod compose;
 pub mod facts;
 pub mod feeds;
+pub mod glance;
 pub mod item;
 pub mod layout;
 pub mod logs;
 pub mod look;
+pub mod means;
 pub mod music;
+pub mod named;
 pub mod panel;
+pub mod since;
 pub mod surface;
 pub mod weather;
 

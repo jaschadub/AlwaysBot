@@ -949,3 +949,58 @@ fn a_kanban_boards_columns_are_the_ones_named() {
     );
     assert!(lanes("kanban board").is_empty());
 }
+
+#[test]
+fn a_price_card_is_changed_by_words() {
+    let eth = price_chart("ETH", "USD");
+    let say = |item: &Item, text: &str| shape::shape(item, text, &[], false);
+    let (euros, said) = say(&eth, "in euros").unwrap();
+    assert_eq!(said, "in Euro");
+    assert_eq!(euros.pieces[0].money, "EUR");
+    assert!(matches!(&euros.source, Source::Prices { currency, .. } if currency == "EUR"));
+    let (francs, _) = say(&eth, "Show it in Swiss francs, please").unwrap();
+    assert_eq!(francs.pieces[0].money, "CHF");
+
+    let (both, said) = say(&euros, "add bitcoin").unwrap();
+    assert_eq!(said, "with Bitcoin");
+    assert_eq!(both.pieces[0].kind, Kind::Cards);
+    assert_eq!(both.pieces[0].money, "EUR");
+    assert!(say(&both, "add bitcoin").is_none());
+    let (one, _) = say(&both, "without ethereum").unwrap();
+    assert!(matches!(&one.source, Source::Prices { coins, .. } if coins.len() == 1));
+    assert!(say(&one, "without bitcoin").is_none());
+    for text in ["in the kitchen", "add milk", "use a fork", "in"] {
+        assert!(say(&eth, text).is_none(), "{text}");
+    }
+
+    let rates = converter("USD", &["EUR", "GBP"]);
+    let (turned, _) = say(&rates, "in euros").unwrap();
+    assert!(matches!(&turned.source, Source::Rates { base, quotes }
+        if base == "EUR" && quotes == &["USD", "GBP"]));
+    assert!(turned.pieces[1].label.starts_with("1 EUR"));
+}
+
+#[test]
+fn only_changes_that_work_are_suggested() {
+    let ideas = shape::ideas(&price_chart("ETH", "USD"), &[]);
+    assert_eq!(ideas, ["in euros", "add bitcoin", "add solana"]);
+    for item in ready_made() {
+        for text in shape::ideas(&item, &[]) {
+            assert!(shape::shape(&item, &text, &[], true).is_some(), "{text}");
+        }
+    }
+}
+
+#[test]
+fn this_card_is_the_one_that_changes() {
+    let item = price_chart("BTC", "USD");
+    for said in ["show this card in euros", "Show it in euros.", "in euros"] {
+        let (next, _) = shape::shape(&item, said, &[], true).expect(said);
+        assert!(
+            matches!(&next.source, Source::Prices { currency, .. } if currency == "EUR"),
+            "{said}"
+        );
+    }
+    let (next, _) = shape::shape(&item, "add solana to this card", &[], true).unwrap();
+    assert_ne!(next.source, item.source);
+}

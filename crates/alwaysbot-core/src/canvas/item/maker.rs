@@ -534,6 +534,11 @@ pub fn quick(wish: &str) -> Option<Item> {
             None => super::converter("USD", &["EUR", "GBP", "JPY", "CAD", "CHF", "AUD"]),
         });
     }
+    // "Add bitcoin" is for the card that is there.
+    let thing = ["price", "prices", "chart", "card", "watchlist", "tracker"];
+    if words.first() == Some(&"add") && !thing.iter().any(|word| has(word)) {
+        return None;
+    }
     // Every other word has to be one that changes nothing.
     let mut coins: Vec<Coin> = Vec::new();
     let mut amount = String::new();
@@ -611,6 +616,14 @@ const FILLER: &[&str] = &[
     "can",
     "could",
     "you",
+    "add",
+    "put",
+    "pin",
+    "up",
+    "new",
+    "current",
+    "latest",
+    "now",
 ];
 
 /// The words in small letters, without what stands around them.

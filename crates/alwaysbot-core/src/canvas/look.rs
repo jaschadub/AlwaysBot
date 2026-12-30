@@ -496,6 +496,9 @@ pub enum Said {
 
 type Set = fn(&mut Wish);
 
+/// The accent of calm colors: a gray with a little blue in it.
+const CALM: &str = "#6b7f8c";
+
 /// Phrases and what they set, the longer ones before those within them.
 const PHRASES: &[(&[&str], &str, Set)] = &[
     (
@@ -666,6 +669,49 @@ const PHRASES: &[(&[&str], &str, Set)] = &[
     ),
     (
         &[
+            "calm colors",
+            "calmer colors",
+            "softer colors",
+            "soft colors",
+            "muted colors",
+            "quieter colors",
+            "less colorful",
+        ],
+        "calmer colors",
+        |w| {
+            w.changes.style = Some(Style::Plain);
+            w.changes.accent = Some(CALM.to_string());
+            w.changes.show_grid = Some(false);
+            w.changes.motion = Some(Motion::Reduced);
+        },
+    ),
+    (&["warm colors", "warmer colors"], "warmer colors", |w| {
+        w.changes.accent = Some("orange".to_string())
+    }),
+    (
+        &["cool colors", "cooler colors", "colder colors"],
+        "cooler colors",
+        |w| w.changes.accent = Some("blue".to_string()),
+    ),
+    (
+        &[
+            "brighter colors",
+            "livelier colors",
+            "bolder colors",
+            "more color",
+            "more colorful",
+            "colorful",
+        ],
+        "livelier colors",
+        |w| w.changes.accent = Some("pink".to_string()),
+    ),
+    (
+        &["usual colors", "normal colors", "default colors"],
+        "the usual colors",
+        |w| w.changes.accent = Some("character".to_string()),
+    ),
+    (
+        &[
             "color blind",
             "color-blind",
             "colorblind",
@@ -780,6 +826,8 @@ const FILLER: &[&str] = &[
     "canvas",
     "sheet",
     "sheets",
+    "card",
+    "cards",
     "everything",
     "all",
     "whole",
@@ -837,10 +885,19 @@ pub fn understand(text: &str) -> Option<Said> {
     if words.len() <= 10 && has(HIDING) && has(MUST_STAY) {
         return Some(Said::MustStay);
     }
+    // A lamp is turned on and off, a look is not.
+    if words
+        .windows(2)
+        .any(|w| matches!(w, ["turn" | "switch", "on" | "off"]))
+        && has(&["light", "lights"])
+        && !has(&["mode", "theme"])
+    {
+        return None;
+    }
     let mut wish = Wish {
         this_sheet: words
             .windows(2)
-            .any(|w| matches!(w, ["this" | "that", "sheet" | "one"])),
+            .any(|w| matches!(w, ["this" | "that", "sheet" | "card" | "one"])),
         ..Wish::default()
     };
     // The longest phrase at each word wins.
@@ -948,6 +1005,7 @@ mod tests {
             "is the terminal open",
             "make it",
             "turn on the light in the kitchen",
+            "turn on the light",
             "",
         ] {
             assert_eq!(understand(text), None, "{text}");
@@ -1002,5 +1060,11 @@ mod tests {
         assert_eq!(cozy.changes.accent.as_deref(), Some("orange"));
         cozy.changes.check().unwrap();
         assert!(understand("make it warmer in here").is_none());
+        let calm = wish("calmer colors please");
+        assert_eq!(calm.words, ["calmer colors"]);
+        assert_eq!(calm.changes.show_grid, Some(false));
+        calm.changes.check().unwrap();
+        assert!(calm.changes.palette().is_some());
+        assert!(wish("make this card blue").this_sheet);
     }
 }

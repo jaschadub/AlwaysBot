@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use alwaysbot_brain::feeds as fetching;
 use alwaysbot_brain::watch::{Bridge, Days};
+use alwaysbot_core::canvas::arrange;
 use alwaysbot_core::canvas::ask::{self, Ask, Place};
 use alwaysbot_core::canvas::board::{Board, Origin, Page, Sheet, Shelf};
 use alwaysbot_core::canvas::boards::{self, Boards};
@@ -26,11 +27,14 @@ use alwaysbot_core::canvas::chart;
 use alwaysbot_core::canvas::compose;
 use alwaysbot_core::canvas::facts::{self, Item, Load, Topic};
 use alwaysbot_core::canvas::feeds::{self, Feed, Fetched, Offer, Trouble};
+use alwaysbot_core::canvas::glance::{self, Glance};
 use alwaysbot_core::canvas::item::monitor::{self, Monitor};
 use alwaysbot_core::canvas::item::Check;
 use alwaysbot_core::canvas::layout::{self, Rect};
-use alwaysbot_core::canvas::look::{Changes, Wish};
+use alwaysbot_core::canvas::look::{self, Changes, Wish};
+use alwaysbot_core::canvas::means::{self, Brain, Means};
 use alwaysbot_core::canvas::music::{Card, Part};
+use alwaysbot_core::canvas::since::{self, Seen};
 use alwaysbot_core::canvas::surface::{Slot, Surface};
 use alwaysbot_core::handed::{Handed, Kind};
 use alwaysbot_core::paths::Paths;
@@ -54,6 +58,9 @@ const MAX_SAMPLES: usize = 90;
 /// How long to wait after a fetch that failed, in seconds, unless the
 /// service named a time.
 const AFTER_TROUBLE: i64 = 120;
+/// How often the marks for "what is new" are saved, in seconds, for an app
+/// that is ended with the canvas open.
+const MARK_EVERY: i64 = 300;
 /// What was fetched this lately is not fetched again on request.
 const FRESH: i64 = 10;
 
@@ -91,8 +98,14 @@ static TALK: Mutex<Talk> = Mutex::new(Talk {
 const TALKED_OF: Duration = Duration::from_secs(30 * 60);
 
 /// A request to look after an address, in the light of the ones before.
-fn monitored(text: &str, place: Place) -> Option<Monitor> {
+/// `only_asking` leaves no trace of it: the words are still being typed.
+fn monitored(text: &str, place: Place, only_asking: bool) -> Option<Monitor> {
     let mut talk = TALK.lock().unwrap_or_else(|e| e.into_inner());
+    if only_asking {
+        let last = talk.address.as_ref();
+        let last = last.filter(|(_, at)| at.elapsed() < TALKED_OF);
+        return monitor::asked(text, last.map(|(check, _)| check));
+    }
     let before = talk.monitor.take();
     if let Some(check) = monitor::address(text) {
         talk.address = Some((check, Instant::now()));
@@ -116,7 +129,7 @@ fn monitored(text: &str, place: Place) -> Option<Monitor> {
 pub fn answer(ask: &Ask) -> String {
     let monitor = match ask {
         Ask::Monitor(monitor) => monitor,
-        Ask::On(_, ask) => return answer(ask),
+        Ask::On(_, ask) | Ask::To(_, _, ask) => return answer(ask),
         ask => return line(ask),
     };
     let kept = Paths::discover()
@@ -137,13 +150,19 @@ pub fn wanted(text: &str) -> Option<Ask> {
         trying: TRYING.load(Ordering::Relaxed),
     };
     let named = text.to_lowercase().contains("canvas");
-    understand(text, place, named)
+    understand(text, place, named, false)
 }
 
 /// What `text` wants, the tools the user turned on included.
-/// `may_name_a_tool` is unset for words that are not about the canvas.
-fn understand(text: &str, place: Place, may_name_a_tool: bool) -> Option<Ask> {
-    if let Some(monitor) = monitored(text, place) {
+/// `may_name_a_tool` is unset for words that are not about the canvas, and
+/// `only_asking` is set while they are still being typed.
+fn understand(text: &str, place: Place, may_name_a_tool: bool, only_asking: bool) -> Option<Ask> {
+    if place.on_canvas || place.open {
+        if let Some(ask) = items::to_a_named_one(text, place.on_canvas) {
+            return Some(ask);
+        }
+    }
+    if let Some(monitor) = monitored(text, place, only_asking) {
         return Some(Ask::Monitor(monitor));
     }
     let boards = BOARDS.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -172,6 +191,17 @@ fn on_open_board(text: &str, place: Place, may_name_a_tool: bool) -> Option<Ask>
     if place.open && matches!(ask, None | Some(Ask::Write { .. })) && items::shapes_front(text) {
         return Some(Ask::Shape(text.to_string()));
     }
+    // "Add the volume to this card" is for the brain to work out, on the
+    // card and not as an answer.
+    let of_a_card = || {
+        let lower = text.to_lowercase();
+        ["this card", "the card", "that card", "this sheet"]
+            .iter()
+            .any(|name| lower.contains(name))
+    };
+    if place.open && ask.is_none() && of_a_card() && is_a_change(text) && items::in_front() {
+        return Some(Ask::Shape(text.to_string()));
+    }
     if !may_name_a_tool || !matches!(ask, None | Some(Ask::Write { .. })) {
         return ask;
     }
@@ -182,6 +212,132 @@ fn on_open_board(text: &str, place: Place, may_name_a_tool: bool) -> Option<Ask>
     match feeds::named(&subject, &offers()) {
         Some(offer) => Some(Ask::Live(offer.feed.clone())),
         None => ask,
+    }
+}
+
+/// Whether the words sound like a change to something that is there.
+fn is_a_change(text: &str) -> bool {
+    const VERBS: &[&str] = &[
+        "make",
+        "show",
+        "add",
+        "remove",
+        "without",
+        "with",
+        "use",
+        "change",
+        "put",
+        "hide",
+        "sort",
+        "order",
+        "group",
+        "only",
+        "in",
+        "as",
+        "turn",
+        "swap",
+        "replace",
+        "include",
+        "leave",
+        "draw",
+        "label",
+        "highlight",
+        "round",
+        "no",
+        "more",
+        "fewer",
+        "less",
+        "split",
+        "call",
+        "rename",
+        "update",
+        "refresh",
+        "drop",
+        "take",
+        "switch",
+        "set",
+        "color",
+    ];
+    let lower = text.to_lowercase();
+    let mut words = lower
+        .split_whitespace()
+        .skip_while(|word| matches!(*word, "please" | "can" | "could" | "you" | "now" | "also"));
+    !text.trim_end().ends_with('?') && words.next().is_some_and(|word| VERBS.contains(&word))
+}
+
+/// What words typed on the canvas come to.
+#[derive(Debug, Clone, PartialEq)]
+enum Typed {
+    Ask(Ask),
+    /// A change to this item, with words of its own.
+    Change(String),
+    /// A change to it that the brain has to work out.
+    Work(String),
+    /// A question about this sheet, which goes along.
+    About(String),
+    /// Watch a number.
+    Limit,
+    /// For the bot, as if typed in its chat.
+    Talk,
+}
+
+/// Reads what was typed on the canvas. `picked` is the sheet the user has
+/// selected, which the words are about first of all.
+fn typed(app: &AppHandle, text: &str, picked: Option<&str>, only_asking: bool) -> Typed {
+    let place = Place {
+        on_canvas: true,
+        open: true,
+        trying: TRYING.load(Ordering::Relaxed),
+    };
+    if let Some(done) = picked.and_then(|id| about_picked(app, text, id)) {
+        return done;
+    }
+    let ask = understand(text, place, true, only_asking);
+    if let Some(id) = picked {
+        let may_be = matches!(ask, None | Some(Ask::Write { .. }));
+        let (item, askable) = state(app).map_or((false, false), |state| {
+            let sheet = state.shelf.board().sheet(id);
+            let may = sheet.is_some_and(|sheet| state.sheet(sheet).can_ask);
+            (state.is_item(id), may)
+        });
+        if may_be && item && is_a_change(text) {
+            return Typed::Work(id.to_string());
+        }
+        let lower = format!(" {} ", text.to_lowercase().replace(['?', ',', '.'], " "));
+        let names_it = [" this ", " it ", " the card ", " these ", " that "]
+            .iter()
+            .any(|name| lower.contains(name));
+        if ask.is_none() && askable && names_it {
+            return Typed::About(id.to_string());
+        }
+    }
+    match ask {
+        Some(ask) => Typed::Ask(ask),
+        None if limit(text).is_some() => Typed::Limit,
+        None => Typed::Talk,
+    }
+}
+
+/// What the words change on the selected sheet, when that is plain.
+fn about_picked(app: &AppHandle, text: &str, id: &str) -> Option<Typed> {
+    if state(app)?.can_shape(id, text) {
+        return Some(Typed::Change(id.to_string()));
+    }
+    let plain = text.trim().trim_end_matches(['.', '!']).to_lowercase();
+    // "Bigger" and "to the left" are enough on a selected card.
+    let sized = ["", "make it ", "move it "]
+        .iter()
+        .find_map(|start| arrange::understand(&format!("{start}{plain}")));
+    if let Some(arrange) = sized {
+        return Some(Typed::Ask(Ask::Arrange(arrange)));
+    }
+    let whole = ["canvas", "everything", "all", "whole"];
+    match look::understand(text)? {
+        look::Said::Look(mut wish) => {
+            wish.this_sheet = !plain.split(' ').any(|word| whole.contains(&word));
+            Some(Typed::Ask(Ask::Look(wish)))
+        }
+        look::Said::MustStay => Some(Typed::Ask(Ask::MustStay)),
     }
 }
 
@@ -265,6 +421,13 @@ impl<T> Brought<T> {
     }
 }
 
+/// What the user missed.
+struct Away {
+    before: Seen,
+    /// The sheets they have looked at since.
+    seen: std::collections::BTreeSet<String>,
+}
+
 pub struct Canvas(Mutex<State>);
 
 struct State {
@@ -281,6 +444,16 @@ struct State {
     answered: (String, bool),
     /// The next line the bot says is about the canvas, not an answer.
     aside: bool,
+    /// The bot waits for a yes or no in its chat, which nothing typed here
+    /// may give.
+    asking: bool,
+    /// How the canvas was when the user last saw it, a while ago.
+    away: Option<Away>,
+    /// When the marks for the next time were saved.
+    marked: i64,
+    /// The sheet that is open while the others are small, in a window with
+    /// no room for places.
+    opened: Option<String>,
     private: bool,
     readings: BTreeMap<Topic, Reading>,
     brought: BTreeMap<Feed, Brought<Fetched>>,
@@ -312,6 +485,10 @@ pub fn start(app: &AppHandle, paths: &Paths) {
         coming: String::new(),
         answered: (String::new(), false),
         aside: false,
+        asking: false,
+        away: None,
+        marked: 0,
+        opened: None,
         private: alwaysbot_core::memory::private_at(&paths.memory()),
         readings: BTreeMap::new(),
         brought: BTreeMap::new(),
@@ -339,6 +516,9 @@ pub fn open(app: &AppHandle) {
         let _ = window.show();
         let _ = window.set_focus();
         return;
+    }
+    if let Some(mut state) = state(app) {
+        state.come_back();
     }
     let work = app
         .get_webview_window("main")
@@ -369,9 +549,14 @@ pub fn open(app: &AppHandle) {
             // The user asked for it. A Mac leaves a new window of an app
             // that is not in front behind the others.
             let _ = window.set_focus();
-            window.on_window_event(|event| {
+            let app = app.clone();
+            window.on_window_event(move |event| {
                 if let WindowEvent::Destroyed = event {
                     OPEN.store(false, Ordering::Relaxed);
+                    if let Some(mut state) = state(&app) {
+                        state.mark_seen();
+                        state.away = None;
+                    }
                     panels::forget_copies();
                 }
             });
@@ -463,6 +648,83 @@ impl State {
         }
         self.fill_live(&id);
         Ok(())
+    }
+
+    /// The canvas opens again: after a while away, what is new is told.
+    fn come_back(&mut self) {
+        let before = Seen::load(&self.paths.home);
+        let long = before.at > 0 && now() - before.at >= since::AWAY;
+        self.away = long.then(|| Away {
+            before,
+            seen: Default::default(),
+        });
+        self.marked = now();
+    }
+
+    /// Whether what the sheet shows was read by now.
+    fn is_there(&self, sheet: &Sheet) -> bool {
+        match &sheet.origin {
+            Origin::Computer { topics } => topics.iter().all(|t| self.readings.contains_key(t)),
+            Origin::Live { feed } => {
+                let brought = self.brought.get(feed);
+                brought.is_some_and(|b| b.fetched.is_some())
+            }
+            Origin::Item { .. } => self.has_value(&sheet.id),
+            _ => true,
+        }
+    }
+
+    /// Keeps a mark of every sheet, for telling what is new the next time.
+    fn mark_seen(&mut self) {
+        let old = Seen::load(&self.paths.home);
+        let mut marks: BTreeMap<String, since::Mark> = BTreeMap::new();
+        for (id, mark) in old.marks {
+            // Those on other boards, and those not read this time.
+            if self.shelf.board().sheet(&id).is_some() {
+                marks.insert(id, mark);
+            }
+        }
+        for sheet in &self.shelf.board().sheets {
+            if !self.is_there(sheet) {
+                continue;
+            }
+            match since::mark(sheet) {
+                Some(mark) => marks.insert(sheet.id.clone(), mark),
+                None => marks.remove(&sheet.id),
+            };
+        }
+        self.marked = now();
+        let seen = Seen { at: now(), marks };
+        if let Err(e) = seen.save(&self.paths.home) {
+            eprintln!("could not remember what was seen on the canvas: {e}");
+        }
+    }
+
+    /// What is new on the sheet since the user was here.
+    fn news(&self, sheet: &Sheet) -> Option<String> {
+        let away = self.away.as_ref()?;
+        if away.seen.contains(&sheet.id) || !self.is_there(sheet) {
+            return None;
+        }
+        since::news(away.before.marks.get(&sheet.id)?, sheet)
+    }
+
+    /// Whether the sheets stand in rows, for want of room.
+    fn in_rows(&self) -> bool {
+        self.room.w < layout::NARROW || self.shelf.board().shown(self.room).1
+    }
+
+    /// Whether the sheet is drawn in its small form. In rows only one of
+    /// many is open.
+    fn is_small(&self, sheet: &Sheet) -> bool {
+        let board = self.shelf.board();
+        let many = board.sheets.iter().filter(|sheet| !sheet.rolled).count() > 3;
+        if sheet.small || !many || !self.in_rows() {
+            return sheet.small;
+        }
+        let there = self.opened.as_deref().filter(|id| board.has(id));
+        let open = there.or(board.front().map(|front| front.id.as_str()));
+        open != Some(sheet.id.as_str())
     }
 
     fn feed(&self, id: &str) -> Option<Feed> {
@@ -557,7 +819,17 @@ impl State {
     fn view(&self) -> View {
         let board = self.shelf.board();
         let front = board.front().map(|sheet| sheet.id.clone());
+        let news: Vec<String> = board.sheets.iter().filter_map(|s| self.news(s)).collect();
+        let since = self.away.as_ref().and_then(|away| {
+            let at = chrono::DateTime::from_timestamp(away.before.at, 0)?;
+            since::line(
+                at.with_timezone(&chrono::Local),
+                chrono::Local::now(),
+                &news,
+            )
+        });
         View {
+            since,
             boards: board
                 .names()
                 .into_iter()
@@ -611,7 +883,15 @@ impl State {
             .iter()
             .position(|s| s.id == sheet.id)
             .and_then(|at| board.shown(self.room).0[at]);
+        drawn.small = self.is_small(sheet);
         SheetView {
+            glance: sheet
+                .surface
+                .as_ref()
+                .map(|surface| glance::glance(surface, &sheet.edits))
+                .unwrap_or_default(),
+            news: self.news(sheet),
+            ideas: self.ideas(sheet),
             elsewhere: drawn.place != sheet.place,
             source: live
                 .map(|(feed, _)| match brought.filter(|_| there) {
@@ -687,6 +967,13 @@ struct Trial {
 struct SheetView {
     #[serde(flatten)]
     sheet: Sheet,
+    /// What its small form shows.
+    glance: Glance,
+    /// What is new on it since the user was last here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    news: Option<String>,
+    /// Changes to pick, in words that can also be typed or said.
+    ideas: Vec<String>,
     busy: bool,
     private: bool,
     /// What it shows about this computer is still being read, so its size
@@ -735,6 +1022,9 @@ pub struct View {
     private: bool,
     /// There is no room for all the sheets, so they scroll.
     crowded: bool,
+    /// What is new since the user was last here, in a sentence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    since: Option<String>,
     /// The room the places are for. The page's own can be ahead of it.
     room: Rect,
 }
@@ -756,7 +1046,7 @@ pub fn line(ask: &Ask) -> String {
         {
             "I can't tell how busy this computer is.".to_string()
         }
-        Ask::On(_, ask) => line(ask),
+        Ask::On(_, ask) | Ask::To(_, _, ask) => line(ask),
         ask => ask.line(),
     }
 }
@@ -774,6 +1064,16 @@ pub fn act(app: &AppHandle, ask: Ask) {
         change(app, |state| state.turn_to(&board));
         return act(app, *ask);
     }
+    if let Ask::To(id, _, ask) = ask {
+        change(app, |state| state.pick_out(&id));
+        if let Ask::Shape(text) = *ask {
+            if let Err(why) = items::reshape(app, &id, &text, true) {
+                trouble(app, &why);
+            }
+            return freshen(app);
+        }
+        return act(app, *ask);
+    }
     if let Ask::Monitor(monitor) = &ask {
         // What looks after it is saved by then; this is only its card.
         if monitor.card {
@@ -784,8 +1084,12 @@ pub fn act(app: &AppHandle, ask: Ask) {
         }
         return;
     }
-    // Everything else is to be seen.
-    open(app);
+    // Everything else is to be seen. A change to what is there leaves the
+    // cursor in the chat, for the next one.
+    let changes = matches!(ask, Ask::Shape(_) | Ask::Look(_) | Ask::Arrange(_));
+    if !(changes && is_open()) {
+        open(app);
+    }
     let made = match &ask {
         Ask::Item(wish) => Some(items::begin(app, wish)),
         Ask::Shape(text) => Some(shape_front(app, text)),
@@ -835,6 +1139,10 @@ impl State {
                 self.turn_to(&board)?;
                 self.act(*ask)?;
             }
+            Ask::To(id, _, ask) => {
+                self.pick_out(&id);
+                self.act(*ask)?;
+            }
             Ask::Board(wish) => self.boards(wish)?,
             Ask::Live(feed) => self.show_live(&feed)?,
             Ask::Tidy => {
@@ -868,6 +1176,18 @@ impl State {
                 let (by, away) = self.answered.clone();
                 let origin = Origin::Bot { by, away };
                 self.add(&title, origin, |id| Some(compose::sheet(id, &title, &text)))?;
+            }
+            Ask::Arrange(arrange) => {
+                let ids: Vec<String> = match arrange.all {
+                    true => self.names(),
+                    false => vec![front.ok_or("There is no open sheet.")?],
+                };
+                for id in ids {
+                    self.arrange(&id, arrange.how);
+                }
+                if arrange.all {
+                    self.board(|board| board.fit_room(room));
+                }
             }
             Ask::Look(wish) => {
                 let sheet = front.filter(|_| wish.this_sheet);
@@ -917,6 +1237,16 @@ impl State {
             }),
         }
         Ok(())
+    }
+
+    fn arrange(&mut self, id: &str, how: arrange::How) {
+        let room = self.room;
+        match how {
+            arrange::How::Open => self.opened = Some(id.to_string()),
+            arrange::How::Small if self.opened.as_deref() == Some(id) => self.opened = None,
+            _ => {}
+        }
+        self.board(|board| board.arrange(id, how, room));
     }
 
     /// Opens a board, with what is known by now on its sheets.
@@ -1010,6 +1340,11 @@ fn roll(board: &mut Board, id: &str) {
 /// Takes a chat event that belongs on the canvas. True when no other
 /// window is to have it: the text of a sheet that is on the canvas.
 pub fn took(app: &AppHandle, event: &ChatEvent) -> bool {
+    if let ChatEvent::Ask { .. } | ChatEvent::Asked { .. } = event {
+        if let Some(mut state) = state(app) {
+            state.asking = matches!(event, ChatEvent::Ask { .. });
+        }
+    }
     match event {
         ChatEvent::You { .. } => {
             if let Some(mut state) = state(app) {
@@ -1291,6 +1626,11 @@ fn freshen(app: &AppHandle) {
                 views.extend(board.sheet(id).map(|sheet| state.sheet(sheet)));
             }
         }
+        // The line about what is new follows what comes in.
+        whole |= state.away.is_some() && !views.is_empty();
+        if state.away.is_none() && now() - state.marked >= MARK_EVERY {
+            state.mark_seen();
+        }
         due = state.due();
         let (items, filled) = state.items_due();
         sources = items;
@@ -1554,11 +1894,29 @@ pub enum Deed {
         id: String,
         on: bool,
     },
-    /// A new sheet was drawn at this size and needs a place.
+    /// A new sheet was drawn at this size and needs a place: near `at`,
+    /// where the user typed what made it.
     Settle {
         id: String,
         w: f64,
         h: f64,
+        #[serde(default)]
+        at: Option<(f64, f64)>,
+    },
+    /// All of the sheet needs this much room.
+    Measured {
+        id: String,
+        w: f64,
+        h: f64,
+    },
+    /// Show a sheet small, or open it.
+    Small {
+        id: String,
+        on: bool,
+    },
+    /// The user has looked at what is new on it.
+    Seen {
+        id: String,
     },
     /// `by_user` is unset when a sheet follows the length of its text.
     Move {
@@ -1637,6 +1995,7 @@ pub fn canvas_do(app: AppHandle, deed: Deed) -> Result<(), String> {
         let moved = state(&app).is_some_and(|mut state| {
             let before = seen(&state);
             let _ = state.does(Deed::Room { room });
+            state.board(|board| board.fit_room(room));
             before != seen(&state)
         });
         if moved {
@@ -1672,6 +2031,13 @@ pub fn canvas_do(app: AppHandle, deed: Deed) -> Result<(), String> {
 }
 
 impl State {
+    /// Makes the sheet the one that "this" means.
+    fn pick_out(&mut self, id: &str) {
+        if self.shelf.board().front().map(|sheet| sheet.id.as_str()) != Some(id) {
+            self.board(|board| board.raise(id));
+        }
+    }
+
     fn edit(&mut self, id: &str, edit: impl FnOnce(&mut Sheet)) {
         self.board(|board| {
             if let Some(sheet) = board.sheet_mut(id) {
@@ -1739,14 +2105,27 @@ impl State {
                 self.board(|board| board.close(&id));
             }
             Deed::Pin { id, on } => self.edit(&id, |sheet| sheet.pinned = on),
-            Deed::Settle { id, w, h } => self.board(|board| board.settle(&id, w, h, room)),
+            Deed::Settle { id, w, h, at } => {
+                self.board(|board| board.settle(&id, w, h, at, room));
+            }
+            Deed::Measured { id, w, h } => self.board(|board| board.measured(&id, w, h, room)),
+            Deed::Small { id, on } => {
+                let how = match on {
+                    true => arrange::How::Small,
+                    false => arrange::How::Open,
+                };
+                self.arrange(&id, how);
+            }
+            Deed::Seen { id } => {
+                if let Some(away) = &mut self.away {
+                    away.seen.insert(id);
+                }
+            }
             Deed::Move { id, place, by_user } => {
                 if by_user {
                     self.board(|board| board.put(&id, place, room));
                 } else {
-                    self.edit(&id, |sheet| {
-                        sheet.place = Some(layout::clamp(place, room));
-                    });
+                    self.board(|board| board.follow(&id, place, room));
                 }
             }
             Deed::Refresh { id } => {
@@ -1856,93 +2235,185 @@ fn limit(text: &str) -> Option<alwaysbot_core::watches::Watch> {
     }
 }
 
-/// Something typed in the canvas's box for adding sheets. What the canvas
-/// can do itself is done, and what is to be written onto a sheet goes to the
-/// bot. Anything else was meant for the bot: it waits in the chat, for the
-/// user to send. `busy` is set while the bot is on another reply.
+/// Who would answer, for saying so before anything is sent.
+fn brain() -> Brain {
+    let config = Paths::discover()
+        .ok()
+        .and_then(|paths| Some((Config::load(&paths.config()).ok()?, paths)))
+        .map(|(config, paths)| config.with_live_changes(&paths.config()).into_owned())
+        .unwrap_or_default();
+    Brain {
+        by: match config.brain.kind {
+            // These name a way to reach a model, not who answers.
+            alwaysbot_core::config::BrainKind::Direct
+            | alwaysbot_core::config::BrainKind::Symbiont => "The model".to_string(),
+            kind => kind.as_str().to_string(),
+        },
+        away: config.brain.reach(config.brain.kind) != Reach::ThisComputer,
+        bot: config.bot.name,
+    }
+}
+
+/// What Enter would do with the words typed so far. Nothing happens, and
+/// nothing is remembered. `sheet` is the selected one.
 #[tauri::command]
-pub fn canvas_say(app: AppHandle, text: String, busy: bool) -> Result<Said, String> {
+pub async fn canvas_means(app: AppHandle, text: String, sheet: Option<String>) -> Option<Means> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let read = typed(&app, text, sheet.as_deref(), true);
+    let title = |id: Option<&str>| {
+        let state = state(&app)?;
+        let board = state.shelf.board();
+        let sheet = id.map_or_else(|| board.front(), |id| board.sheet(id));
+        sheet.map(|sheet| sheet.title.clone())
+    };
+    let brain = brain();
+    Some(match read {
+        Typed::Ask(ask) => {
+            let wish = match &ask {
+                Ask::On(_, ask) => ask,
+                ask => ask,
+            };
+            let item = match wish {
+                Ask::Item(wish) => items::at_once(wish).map(|(item, _)| item),
+                _ => None,
+            };
+            let front = title(sheet.as_deref());
+            means::of(&ask, item.as_ref(), front.as_deref(), &brain)
+        }
+        Typed::Change(id) => {
+            let front = title(Some(&id));
+            means::of(&Ask::Shape(String::new()), None, front.as_deref(), &brain)
+        }
+        Typed::Work(id) => brain.changes(&title(Some(&id)).unwrap_or_default()),
+        Typed::About(id) => {
+            let mut means = brain.talk();
+            let title = title(Some(&id)).unwrap_or_default();
+            means.does = format!("Asks {} about {title}.", brain.bot);
+            if means.away {
+                means.how = format!("{} answers, so the card leaves this computer.", brain.by);
+            }
+            means
+        }
+        Typed::Limit => Means {
+            does: format!("{} tells you when it happens.", brain.bot),
+            how: "No brain is asked.".to_string(),
+            ..Means::default()
+        },
+        Typed::Talk => brain.talk(),
+    })
+}
+
+/// Something typed on the canvas. What the canvas can do itself is done;
+/// anything else goes to the bot at once, which answers where it stands.
+/// `busy` is set while the bot is on another reply, and `sheet` is the
+/// selected one, which the words are about first of all.
+#[tauri::command]
+pub fn canvas_say(
+    app: AppHandle,
+    text: String,
+    busy: bool,
+    sheet: Option<String>,
+) -> Result<Said, String> {
     let text = text.trim().to_string();
     if text.is_empty() {
         return Ok(Said::default());
     }
-    let place = Place {
-        on_canvas: true,
-        open: true,
-        trying: TRYING.load(Ordering::Relaxed),
+    let done = |line: String| {
+        Ok(Said {
+            line: Some(line),
+            alone: false,
+        })
     };
-    let (board, ask) = match understand(&text, place, true) {
-        Some(Ask::On(board, ask)) => (Some(board), Some(*ask)),
+    let ask = match typed(&app, &text, sheet.as_deref(), false) {
+        Typed::Ask(ask) => ask,
+        Typed::Change(id) | Typed::Work(id) => {
+            let works = items::reshape(&app, &id, &text, true)?;
+            freshen(&app);
+            return done(if works { "On it." } else { "Like this?" }.to_string());
+        }
+        Typed::About(id) => {
+            let command = asked_about(&app, &id, text, None)?;
+            return to_the_bot(&app, command, busy);
+        }
+        Typed::Limit => {
+            let paths = Paths::discover().map_err(|e| e.to_string())?;
+            let watch = limit(&text).ok_or("There is nothing to watch.")?;
+            return done(crate::watches::save(&paths, watch));
+        }
+        Typed::Talk => return to_the_bot(&app, Command::Send(text), busy),
+    };
+    // "This one" is the selected sheet, or the one that was named.
+    let (sheet, ask) = match ask {
+        Ask::To(id, _, ask) => (Some(id), *ask),
+        ask => (sheet, ask),
+    };
+    if let Some(id) = &sheet {
+        change(&app, |state| state.pick_out(id));
+    }
+    let (board, ask) = match ask {
+        Ask::On(board, ask) => (Some(board), *ask),
         ask => (None, ask),
     };
     // What goes to the bot is read again there, board and all.
-    if let Some(board) = board.filter(|_| !matches!(ask, Some(Ask::Write { .. }))) {
+    if let Some(board) = board.filter(|_| !matches!(ask, Ask::Write { .. })) {
         change(&app, |state| state.turn_to(&board)).unwrap_or(Ok(()))?;
     }
     match ask {
-        None if limit(&text).is_some() => {
-            let paths = Paths::discover().map_err(|e| e.to_string())?;
-            let watch = limit(&text).ok_or("There is nothing to watch.")?;
-            Ok(Said {
-                line: Some(crate::watches::save(&paths, watch)),
-                alone: false,
-            })
-        }
-        None => {
-            let fill = Fill { text, about: None };
-            crate::fill_chat(&app, Some(fill));
-            Ok(Said {
-                line: Some("That is one for my chat. It waits there for you to send.".to_string()),
-                alone: false,
-            })
-        }
         // The chat reads this one the same way.
-        Some(Ask::Write { .. }) => {
-            if busy {
-                return Err("I am still on the last one. Try again in a moment.".to_string());
-            }
-            let in_sight = ["pet", "main"]
-                .iter()
-                .filter_map(|label| app.get_webview_window(label))
-                .any(|window| window.is_visible().unwrap_or(false));
-            app.state::<crate::Link>().tell(Command::Send(text));
-            Ok(Said {
-                line: None,
-                alone: !in_sight,
-            })
-        }
-        Some(Ask::Close) => {
+        Ask::Write { .. } => to_the_bot(&app, Command::Send(text), busy),
+        Ask::Close => {
             act(&app, Ask::Close);
             Ok(Said::default())
         }
-        Some(ask @ Ask::Monitor(_)) => {
+        ask @ Ask::Monitor(_) => {
             let line = answer(&ask);
             act(&app, ask);
-            Ok(Said {
-                line: Some(line),
-                alone: false,
-            })
+            done(line)
         }
-        Some(ask) => {
-            let line = line(&ask);
-            if matches!(ask, Ask::Item(_) | Ask::Shape(_)) {
-                match &ask {
-                    Ask::Item(wish) => items::begin(&app, wish)?,
-                    _ => shape_front(&app, &text)?,
-                }
-                return Ok(Said {
-                    line: Some(line),
-                    alone: false,
-                });
+        Ask::Item(ref wish) => {
+            items::begin(&app, wish)?;
+            done(line(&ask))
+        }
+        Ask::Shape(ref words) => {
+            match &sheet {
+                Some(id) => items::reshape(&app, id, words, true).map(|_| ())?,
+                None => shape_front(&app, words)?,
             }
+            freshen(&app);
+            done(line(&ask))
+        }
+        ask => {
+            let line = line(&ask);
             change(&app, |state| state.act(ask)).unwrap_or(Ok(()))?;
             freshen(&app);
-            Ok(Said {
-                line: Some(line),
-                alone: false,
-            })
+            done(line)
         }
     }
+}
+
+/// Hands something typed on the canvas to the bot, as if it were typed in
+/// its chat.
+fn to_the_bot(app: &AppHandle, command: Command, busy: bool) -> Result<Said, String> {
+    // "Yes" typed here must never be the answer to a permission question.
+    if state(app).is_some_and(|state| state.asking) {
+        crate::show_bot(app);
+        return Err("I have a question for you in my chat. Answer it there first.".to_string());
+    }
+    if busy {
+        return Err("I am still on the last one. Try again in a moment.".to_string());
+    }
+    let in_sight = ["pet", "main"]
+        .iter()
+        .filter_map(|label| app.get_webview_window(label))
+        .any(|window| window.is_visible().unwrap_or(false));
+    app.state::<crate::Link>().tell(command);
+    Ok(Said {
+        line: None,
+        alone: !in_sight,
+    })
 }
 
 /// The sheet `id`, when it may go to a brain.
@@ -1993,7 +2464,18 @@ pub fn canvas_ask(
     text: String,
     event: Option<String>,
 ) -> Result<(), String> {
-    let sheet = askable(&app, &id, event.is_some())?;
+    let command = asked_about(&app, &id, text, event)?;
+    app.state::<crate::Link>().tell(command);
+    Ok(())
+}
+
+fn asked_about(
+    app: &AppHandle,
+    id: &str,
+    text: String,
+    event: Option<String>,
+) -> Result<Command, String> {
+    let sheet = askable(app, id, event.is_some())?;
     let item = match event {
         Some(event) => Handed::new(Kind::Event { log: sheet.title }, &event),
         None => {
@@ -2004,9 +2486,7 @@ pub fn canvas_ask(
         }
     }
     .map_err(|e| e.to_string())?;
-    app.state::<crate::Link>()
-        .tell(Command::AskAbout(item, text));
-    Ok(())
+    Ok(Command::AskAbout(item, text))
 }
 
 /// What the menu beside the box offers besides the canvas's own sheets.
@@ -2280,6 +2760,16 @@ mod tests {
     }
 
     #[test]
+    fn a_change_is_told_from_a_question() {
+        for text in ["add the volume", "Please use bars", "without the date"] {
+            assert!(is_a_change(text), "{text}");
+        }
+        for text in ["why did it fall", "what is staking", "add what?", ""] {
+            assert!(!is_a_change(text), "{text}");
+        }
+    }
+
+    #[test]
     fn a_request_says_which_board_it_is_for() {
         *BOARDS.lock().unwrap() = Boards {
             names: vec!["Main".to_string(), "Work".to_string()],
@@ -2290,7 +2780,7 @@ mod tests {
             open: true,
             trying: false,
         };
-        let read = |text: &str| understand(text, place, true);
+        let read = |text: &str| understand(text, place, true, false);
         let on_work = |ask| Some(Ask::On("Work".to_string(), Box::new(ask)));
         let weather = Ask::Live(Feed::Weather {
             place: "Lisbon".into(),

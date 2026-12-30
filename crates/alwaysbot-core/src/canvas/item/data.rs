@@ -320,6 +320,11 @@ pub fn currency_name(code: &str) -> Option<&'static str> {
         .map(|(_, name, _)| *name)
 }
 
+/// The codes of all currencies.
+pub fn currencies() -> impl Iterator<Item = &'static str> {
+    CURRENCIES.iter().map(|(code, _, _)| *code)
+}
+
 /// The code of a currency by its code or everyday name.
 pub fn currency(word: &str) -> Option<&'static str> {
     CURRENCIES

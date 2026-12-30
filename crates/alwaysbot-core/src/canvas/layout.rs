@@ -101,6 +101,26 @@ pub fn place(w: f64, h: f64, taken: &[Rect], room: Rect) -> Rect {
         .unwrap_or(whole)
 }
 
+/// The free spot of this size nearest to `at`, where its top left corner is
+/// wanted. None when no spot is free.
+pub fn near(at: (f64, f64), w: f64, h: f64, taken: &[Rect], room: Rect) -> Option<Rect> {
+    let size = clamp(Rect::new(room.x, room.y, w, h), room);
+    let (w, h) = (size.w, size.h);
+    let mut xs = vec![at.0, room.x + GAP, room.x + room.w - w - GAP];
+    let mut ys = vec![at.1, room.y + GAP, room.y + room.h - h - GAP];
+    for other in taken {
+        xs.extend([other.x, other.x - GAP - w, other.x + other.w + GAP]);
+        ys.extend([other.y, other.y - GAP - h, other.y + other.h + GAP]);
+    }
+    let far = |spot: &Rect| (spot.x - at.0).powi(2) + (spot.y - at.1).powi(2);
+    xs.iter()
+        .flat_map(|x| ys.iter().map(|y| Rect::new(*x, *y, w, h)))
+        .map(|spot| within(spot, room))
+        .filter(|spot| is_free(&spot.grown(GAP / 2.0 - 1.0), taken))
+        .min_by(|a, b| far(a).total_cmp(&far(b)))
+        .map(|spot| clamp(spot, room))
+}
+
 /// Whether `spot` covers none of `taken`.
 pub fn is_free(spot: &Rect, taken: &[Rect]) -> bool {
     taken.iter().all(|t| spot.overlap(t) <= 0.0)
@@ -228,11 +248,22 @@ fn stretches(columns: &[(f64, f64)], kept: &[Rect], room: Rect) -> Vec<Stretch> 
 
 /// Puts each sheet into the stretch with the most room left. With it comes
 /// how much of the wanted height they got, from 0 to 1 for each; none when
-/// they do not all fit.
-fn fill(heights: &[f64], free: &[Stretch], room: Rect) -> Option<(Vec<Rect>, f64)> {
+/// they do not all fit. With `tall_first` the tall ones pick their stretch
+/// before the others.
+fn fill(
+    heights: &[f64],
+    free: &[Stretch],
+    room: Rect,
+    tall_first: bool,
+) -> Option<(Vec<Rect>, f64)> {
     let mut stacks: Vec<Vec<usize>> = vec![Vec::new(); free.len()];
     let mut left: Vec<f64> = free.iter().map(|s| s.h).collect();
-    for (i, h) in heights.iter().enumerate() {
+    let mut order: Vec<usize> = (0..heights.len()).collect();
+    if tall_first {
+        order.sort_by(|a, b| heights[*b].total_cmp(&heights[*a]));
+    }
+    for i in order {
+        let h = heights[i];
         // Full once not even the least height is left for one more.
         let takes = |s: &usize| {
             let n = stacks[*s].len() as f64 + 1.0;
@@ -243,6 +274,7 @@ fn fill(heights: &[f64], free: &[Stretch], room: Rect) -> Option<(Vec<Rect>, f64
         stacks[s].push(i);
         left[s] -= h + GAP;
     }
+    stacks.iter_mut().for_each(|stack| stack.sort_unstable());
     let mut out = vec![Rect::default(); heights.len()];
     let mut got = 0.0;
     for (stretch, stack) in free.iter().zip(&stacks) {
@@ -294,8 +326,8 @@ pub fn tidy(heights: &[f64], kept: &[Rect], room: Rect) -> Option<Vec<Rect>> {
         ways.push(beside);
     }
     let mut best: Option<(Vec<Rect>, f64)> = None;
-    for way in &ways {
-        let filled = fill(heights, &stretches(way, kept, room), room);
+    for (way, tall_first) in ways.iter().flat_map(|way| [(way, false), (way, true)]) {
+        let filled = fill(heights, &stretches(way, kept, room), room, tall_first);
         if let Some((spots, got)) = filled {
             if best.as_ref().is_none_or(|(_, most)| got > most + 0.05) {
                 best = Some((spots, got));
@@ -315,6 +347,19 @@ mod tests {
         w: 1280.0,
         h: 700.0,
     };
+
+    #[test]
+    fn a_sheet_lands_where_it_was_typed() {
+        let spot = near((400.0, 200.0), 344.0, 200.0, &[], ROOM).unwrap();
+        assert_eq!((spot.x, spot.y), (400.0, 200.0));
+        // Too near the edge, or on another sheet, it steps aside.
+        let edge = near((1200.0, 650.0), 344.0, 200.0, &[], ROOM).unwrap();
+        assert_eq!(within(edge, ROOM), edge);
+        let beside = near((420.0, 210.0), 344.0, 200.0, &[spot], ROOM).unwrap();
+        assert_eq!(beside.overlap(&spot), 0.0);
+        let full = Rect::new(0.0, 0.0, 1280.0, 700.0);
+        assert_eq!(near((0.0, 0.0), 344.0, 200.0, &[full], ROOM), None);
+    }
 
     #[test]
     fn new_sheets_take_free_room() {

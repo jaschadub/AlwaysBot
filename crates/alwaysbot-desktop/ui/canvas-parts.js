@@ -1645,5 +1645,5 @@
     };
   }
 
-  window.AlwaysBotParts = { body, el, svg };
+  window.AlwaysBotParts = { body, el, svg, sky };
 })();
