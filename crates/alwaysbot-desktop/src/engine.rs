@@ -1063,7 +1063,7 @@ fn about_canvas(
     match ask {
         Ask::Write { request, title } => Some((request, title)),
         ask => {
-            let line = ReplyEvent::Sentence(crate::canvas::line(&ask));
+            let line = ReplyEvent::Sentence(crate::canvas::answer(&ask));
             local_reply(name, presence, voice, &[line], emit);
             None
         }
@@ -3925,6 +3925,13 @@ pub async fn run(
                         spoken_turn = false;
                         presence.cancelled();
                         emit(Update::Chat(ChatEvent::Note { text: "stopped".to_string() }));
+                        // What it wrote so far stays, and so does where the
+                        // words went.
+                        let reach = brain.reach();
+                        emit(Update::Chat(ChatEvent::Answered {
+                            by: format!("{} · {}", reach.label(), brain.name()),
+                            away: reach != alwaysbot_core::reach::Reach::ThisComputer,
+                        }));
                         emit(Update::Chat(ChatEvent::Done));
                     }
                 }
@@ -7615,6 +7622,10 @@ mod tests {
                 },
                 ChatEvent::Note {
                     text: "stopped".to_string()
+                },
+                ChatEvent::Answered {
+                    by: "cloud · stuck".to_string(),
+                    away: true
                 },
                 ChatEvent::Done,
             ]

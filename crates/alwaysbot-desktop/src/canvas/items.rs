@@ -532,27 +532,51 @@ fn button(wish: &str) -> Option<Item> {
     maker::home_button(wish, &home)
 }
 
+/// Puts up an item that the user's own words made. A sheet that already
+/// shows the same only takes on its pace.
+pub(super) fn put_up(app: &AppHandle, item: Item) -> Result<(), String> {
+    let there = change(app, |state| {
+        let board = state.shelf.board();
+        let ids: Vec<String> = board.sheets.iter().map(|sheet| sheet.id.clone()).collect();
+        let id = ids.into_iter().find(|id| {
+            let shown = state.item(id);
+            shown.is_some_and(|shown| shown.source == item.source)
+        })?;
+        let next = Item {
+            minutes: item.minutes,
+            ..state.item(&id)?.clone()
+        };
+        Some(state.change_item(&id, next))
+    });
+    if let Some(done) = there.flatten() {
+        return done;
+    }
+    put(app, item, false)
+}
+
+fn put(app: &AppHandle, item: Item, kept: bool) -> Result<(), String> {
+    change(app, |state| {
+        // They named the list, or what to look at, just now: nobody else is
+        // behind it.
+        if !kept && matches!(item.source, Source::Mine { .. } | Source::Checks { .. }) {
+            let home = state.paths.home.clone();
+            let _ = state.making.allowed.add(&home, &item.source);
+        }
+        let id = state.show_item(item, kept)?;
+        state.making.changed = Some((id, now()));
+        Ok::<_, String>(())
+    })
+    .unwrap_or(Ok(()))?;
+    freshen(app);
+    Ok(())
+}
+
 /// Starts a new item for `wish`: at once when it is a common one, or on a
 /// sheet that waits for the brain.
 pub(super) fn begin(app: &AppHandle, wish: &str) -> Result<(), String> {
     let there = known(wish).or_else(|| Some((maker::quick(wish).or_else(|| button(wish))?, false)));
     if let Some((item, kept)) = there {
-        change(app, |state| {
-            // Their own words made the list just now: nobody else is behind
-            // it.
-            if let Source::Mine { .. } = &item.source {
-                if !kept {
-                    let home = state.paths.home.clone();
-                    let _ = state.making.allowed.add(&home, &item.source);
-                }
-            }
-            let id = state.show_item(item, kept)?;
-            state.making.changed = Some((id, now()));
-            Ok::<_, String>(())
-        })
-        .unwrap_or(Ok(()))?;
-        freshen(app);
-        return Ok(());
+        return put(app, item, kept);
     }
     let id = change(app, |state| {
         let origin = Origin::Bot {

@@ -10,6 +10,7 @@ use super::cut;
 use super::facts::Topic;
 use super::feeds::{self, Feed};
 use super::item::maker;
+use super::item::monitor::Monitor;
 use super::look::{self, Said, Wish};
 use super::music;
 use super::panel::ask as panels;
@@ -40,6 +41,8 @@ pub enum Ask {
     },
     /// A new item, designed from these words.
     Item(String),
+    /// Look after a device, a server or a site.
+    Monitor(Monitor),
     /// The item in front, changed as these words say.
     Shape(String),
     Look(Wish),
@@ -97,6 +100,7 @@ impl Ask {
             Ask::Notes(_) => "A fresh note.".to_string(),
             Ask::List(title) if title == "List" => "A new list.".to_string(),
             Ask::List(title) => format!("A list for {title}."),
+            Ask::Monitor(monitor) => monitor.line(),
             Ask::Last | Ask::Write { .. } => "It's on the canvas.".to_string(),
             Ask::Item(_) => "On it.".to_string(),
             Ask::Shape(_) => "Like this?".to_string(),
@@ -157,6 +161,9 @@ pub fn understand(text: &str, place: Place) -> Option<Ask> {
     // it. A brain would say that there is no such thing.
     if let Some(wish) = maker::kanban_asked(text) {
         return Some(Ask::Item(wish));
+    }
+    if maker::lights_asked(text) {
+        return Some(Ask::Item(without_end(text)));
     }
     // "… on the canvas" adds nothing to a wish for an item.
     if let Some(wish) = maker::asked(&without_end(text), place.on_canvas)

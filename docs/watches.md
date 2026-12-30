@@ -55,6 +55,32 @@ files (khard, vdirsyncer and similar, under `~/.contacts`,
 - If a look fails (Mailspring closed, the tool turned off), the chat says
   so once, and the watch keeps trying.
 
+## A device, a server or a site
+
+> Monitor 192.168.0.1.
+
+The bot pings it every five minutes from then on and carries an envelope when
+it goes down and another when it comes back. No brain is asked, and it goes on
+until you say "stop watching 192.168.0.1", as long as AlwaysBot runs.
+
+| Say | What happens |
+|---|---|
+| "monitor 192.168.0.1", "keep an eye on nas.local" | A ping, for a device on your network |
+| "monitor example.com" | Opens the site |
+| "monitor nas:22" | Tries that port |
+| "ping it every 10 minutes" | "It" is the address you wrote last; from one minute to a day |
+| "tell me when 192.168.0.1 goes down" | The same, in other words |
+| "monitor 192.168.0.1 on the canvas" | Also puts up a card with its light |
+
+With the canvas open the card comes by itself. Taking the card off does not end
+the watch. Something that does not answer is asked once more a few seconds
+later before you hear that it is down. A device that ignores pings still counts
+as up when one of a few usual ports answers or refuses.
+
+Your brain cannot do any of this: it only works while it answers. If it says
+that it is checking something every five minutes and no watch is there, a line
+under the reply tells you so.
+
 ## Before calendar events
 
 > Alert me 10 minutes before my meetings.

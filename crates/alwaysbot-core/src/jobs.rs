@@ -433,6 +433,77 @@ pub fn promises_to_return(reply: &str) -> bool {
     })
 }
 
+/// Whether a reply says that something is being looked at again and again
+/// from now on: "Pinging it every 5 minutes now", "I'm monitoring the
+/// router". A brain cannot do that after its answer.
+pub fn claims_to_watch(reply: &str) -> bool {
+    const DOES: [&str; 7] = [
+        "ping",
+        "monitor",
+        "check",
+        "watch",
+        "poll",
+        "look",
+        "keep an eye",
+    ];
+    const UNITS: [&str; 7] = ["second", "sec", "minute", "min", "hour", "day", "morning"];
+    const ALWAYS: [&str; 4] = [
+        "in the background",
+        "continuously",
+        "around the clock",
+        "from now on",
+    ];
+    // Said of itself, these need no "every hour".
+    const SURE: [&str; 8] = [
+        "i'm monitoring ",
+        "i am monitoring ",
+        "i'm now monitoring ",
+        "i'm pinging ",
+        "i'm now pinging ",
+        "i'll monitor ",
+        "i'll keep monitoring ",
+        "i'll keep pinging ",
+    ];
+    let text = reply.replace('\u{2019}', "'").to_lowercase();
+    // The dots inside an address end no sentence.
+    let text = text.replace(". ", "\n");
+    text.split(['!', '?', '\n']).any(|sentence| {
+        let sentence = sentence.trim().trim_end_matches('.');
+        let padded = format!("{sentence} ");
+        let offers = [
+            "if you", "want me", "can ", "could", "would", "should", "stopped", "not ",
+        ];
+        if offers.iter().any(|word| padded.contains(word)) {
+            return false;
+        }
+        if SURE.iter().any(|sure| padded.contains(sure)) {
+            return true;
+        }
+        let words: Vec<&str> = sentence
+            .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+            .filter(|w| !w.is_empty())
+            .collect();
+        let of_itself = words
+            .iter()
+            .any(|w| matches!(*w, "i'll" | "i'm" | "i've" | "i"))
+            || words
+                .iter()
+                .take(2)
+                .any(|w| w.ends_with("ing") && DOES.iter().any(|does| w.starts_with(does)));
+        let again = words.iter().enumerate().any(|(at, w)| {
+            matches!(*w, "every" | "each")
+                && words[at + 1..].iter().take(2).any(|next| {
+                    let unit = next.trim_start_matches(|c: char| c.is_ascii_digit());
+                    UNITS.contains(&unit.trim_end_matches('s'))
+                })
+        }) || ALWAYS.iter().any(|word| sentence.contains(word));
+        let now = words
+            .iter()
+            .any(|w| matches!(*w, "i'll" | "i'm" | "i've" | "now") || w.ends_with("ing"));
+        of_itself && again && now && DOES.iter().any(|does| sentence.contains(does))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -515,6 +586,32 @@ mod tests {
             "I'll be brief.",
         ] {
             assert!(!promises_to_return(plain), "{plain}");
+        }
+    }
+
+    #[test]
+    fn a_made_up_monitor_is_told_from_other_words() {
+        for claim in [
+            "Pinging 192.168.0.1 every 5 minutes now.",
+            "Done! I'm monitoring the router.",
+            "I'll check it every 5 min and post here.",
+            "I\u{2019}ll keep an eye on it in the background.",
+            "Checking it every hour from now on.",
+            "I've started pinging it every 30 seconds.",
+        ] {
+            assert!(claims_to_watch(claim), "{claim}");
+        }
+        for plain in [
+            "Your backup checks itself every hour.",
+            "I can ping it every 5 minutes if you like.",
+            "Want me to check it every hour?",
+            "I'll check every drawer.",
+            "I'm watching the clouds.",
+            "Nothing is checking it every 5 minutes, I'm not able to.",
+            "I stopped monitoring it.",
+            "You should check your tires every month.",
+        ] {
+            assert!(!claims_to_watch(plain), "{plain}");
         }
     }
 }

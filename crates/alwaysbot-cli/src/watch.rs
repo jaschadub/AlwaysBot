@@ -256,6 +256,29 @@ pub async fn run(paths: &Paths, action: WatchAction) -> Result<()> {
                     }
                     continue;
                 }
+                if let WatchKind::Checks { checks, .. } = &watch.kind {
+                    let paths = paths.clone();
+                    let checks = checks.clone();
+                    let source = alwaysbot_core::canvas::item::Source::Checks { checks };
+                    let read = move || alwaysbot_brain::items::fetch(&paths, &source);
+                    match tokio::task::spawn_blocking(read).await? {
+                        Ok(answer) => {
+                            for one in answer.as_array().into_iter().flatten() {
+                                let text = |key: &str| one[key].as_str().unwrap_or_default();
+                                println!(
+                                    "{} is {} ({})",
+                                    text("name"),
+                                    text("state"),
+                                    text("detail")
+                                );
+                            }
+                        }
+                        Err(trouble) => {
+                            println!("{}: could not look: {}", watch.label, trouble.why)
+                        }
+                    }
+                    continue;
+                }
                 match calls::look(&bridge, watch) {
                     Ok(items) => {
                         println!("{}: {} item(s)", watch.label, items.len());

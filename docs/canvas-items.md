@@ -92,9 +92,14 @@ is, and the sheet says so.
 
 ### Status lights
 
-Each light is a web address, a server and port (`nas:22`), or a file or folder
+Each light is a web address, a server and port (`nas:22`), a device that
+answers a ping (`192.168.0.1`), or a file or folder
 on this computer that should have changed within a time, such as a backup. The
 data of any other item with a state in it can be shown as lights too.
+
+Lights look while the canvas is open. To be told when something goes down, say
+"monitor 192.168.0.1": that [goes on with the canvas
+closed](watches.md#a-device-a-server-or-a-site).
 
 ### Buttons
 

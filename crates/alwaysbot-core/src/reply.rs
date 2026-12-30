@@ -91,6 +91,15 @@ pub struct ReplyParser {
     /// The sheet was opened before the reply began, and the brain may
     /// still write a `[sheet: …]` tag of its own, which is taken out.
     stray: bool,
+    /// The title of a sheet that was opened before the reply began: all of
+    /// the reply goes on it.
+    whole: Option<String>,
+    /// The sheet's current line so far. An agent can answer in several
+    /// messages, and the tags that begin the next one stand at the start
+    /// of a line.
+    sheet_line: String,
+    /// Inside a fenced code block on the sheet, where nothing is a tag.
+    sheet_code: bool,
     /// The rest of the reply is shown, not spoken (after `[sources]` or a
     /// "Sources:" line).
     quiet: bool,
@@ -154,6 +163,21 @@ fn unclosed_tag(text: &str) -> bool {
     })
 }
 
+/// The title in a `[sheet: …]` tag.
+fn sheet_title(value: &str) -> String {
+    let words = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    let title: String = words
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_SHEET_TITLE)
+        .collect();
+    if title.is_empty() {
+        "Info Sheet".to_string()
+    } else {
+        title
+    }
+}
+
 impl ReplyParser {
     /// A parser that reads `[sheet: …]` as ordinary text after a dropped tag.
     pub fn new() -> Self {
@@ -175,7 +199,75 @@ impl ReplyParser {
         self.on_sheet = Some(0);
         self.leading = true;
         self.stray = true;
-        ReplyEvent::Sheet(title.chars().take(MAX_SHEET_TITLE).collect())
+        let title: String = title.chars().take(MAX_SHEET_TITLE).collect();
+        self.whole = Some(title.clone());
+        ReplyEvent::Sheet(title)
+    }
+
+    /// Writes `text` on the open sheet. Tags that begin another message of
+    /// the same answer are read there: a mood ends the sheet, so what
+    /// follows is said again, and `[sheet: …]` starts it over with what
+    /// comes now.
+    fn write_sheet(&mut self, text: &str, out: &mut Vec<ReplyEvent>) {
+        let text = self.without_stray(text);
+        let mut from = 0;
+        for (at, c) in text.char_indices() {
+            if at < from {
+                continue;
+            }
+            let starts_line = self.sheet_line.trim().is_empty();
+            if c != '[' || !starts_line || self.sheet_code {
+                if c == '\n' {
+                    let line = self.sheet_line.trim_start();
+                    if line.starts_with("```") || line.starts_with("~~~") {
+                        self.sheet_code = !self.sheet_code;
+                    }
+                    self.sheet_line.clear();
+                } else {
+                    self.sheet_line.push(c);
+                }
+                continue;
+            }
+            let tag = &text[at..];
+            let Some(end) = tag.find(']') else {
+                if tag.len() <= MAX_TAG_LEN && !tag.contains('\n') {
+                    // The rest of the tag may come with the next chunk.
+                    self.feed_sheet(&text[from..at], out);
+                    self.pending.insert_str(0, tag);
+                    return;
+                }
+                self.sheet_line.push(c);
+                continue;
+            };
+            let body = &tag[1..end];
+            let after = &tag[end + 1..];
+            let mood = body.parse::<Mood>().ok();
+            let sheet = body
+                .split_once(':')
+                .filter(|(key, _)| key.trim().eq_ignore_ascii_case("sheet"));
+            if (mood.is_none() && sheet.is_none()) || after.starts_with('(') {
+                self.sheet_line.push(c);
+                continue;
+            }
+            self.feed_sheet(text[from..at].trim_end_matches(' '), out);
+            if let Some((_, title)) = sheet {
+                let title = self.whole.clone().unwrap_or_else(|| sheet_title(title));
+                out.push(ReplyEvent::Sheet(title));
+                self.on_sheet = Some(0);
+                from = at + end + 1 + (after.len() - after.trim_start().len());
+                continue;
+            }
+            out.extend(mood.map(ReplyEvent::Mood));
+            if self.whole.is_some() {
+                from = at + end + 1 + (after.len() - after.trim_start_matches(' ').len());
+                continue;
+            }
+            self.on_sheet = None;
+            let rest = format!("{after}{}", std::mem::take(&mut self.pending));
+            out.extend(self.push(&rest));
+            return;
+        }
+        self.feed_sheet(&text[from..], out);
     }
 
     /// Takes tags off the start of a reply that goes on the sheet. Returns
@@ -191,6 +283,10 @@ impl ReplyParser {
                 Some(end) if end <= 40 => {
                     if let Ok(mood) = rest[1..end].trim().parse::<Mood>() {
                         out.push(ReplyEvent::Mood(mood));
+                    }
+                    let sheet = rest.get(..7);
+                    if sheet.is_some_and(|tag| tag.eq_ignore_ascii_case("[sheet:")) {
+                        self.stray = false;
                     }
                     self.pending = rest[end + 1..].to_string();
                 }
@@ -270,14 +366,12 @@ impl ReplyParser {
             }
             self.leading = false;
             let text = std::mem::take(&mut self.pending);
-            let text = self.without_stray(&text);
-            self.feed_sheet(&text, &mut out);
+            self.write_sheet(&text, &mut out);
             return out;
         }
         if self.on_sheet.is_some() {
             // Everything after the sheet's tag belongs to the sheet.
-            let text = self.without_stray(chunk);
-            self.feed_sheet(&text, &mut out);
+            self.write_sheet(chunk, &mut out);
             return out;
         }
         self.pending.push_str(chunk);
@@ -307,8 +401,7 @@ impl ReplyParser {
                     }
                     rest = &after[close + 1..];
                     if self.on_sheet.is_some() {
-                        let sheet = self.without_stray(&format!("{rest}{held}"));
-                        self.feed_sheet(&sheet, &mut out);
+                        self.write_sheet(&format!("{rest}{held}"), &mut out);
                         return out;
                     }
                 }
@@ -337,7 +430,9 @@ impl ReplyParser {
         }
         let pending = std::mem::take(&mut self.pending);
         if self.on_sheet.is_some() {
-            self.feed_sheet(&pending, &mut out);
+            if !(self.sheet_line.trim().is_empty() && unclosed_tag(&pending)) {
+                self.feed_sheet(&pending, &mut out);
+            }
             return out;
         }
         // A tag cut off by the end of the reply is neither shown nor said,
@@ -459,21 +554,10 @@ impl ReplyParser {
             if self.sheets && self.on_sheet.is_none() {
                 // What was said so far is complete; the rest is the sheet.
                 self.flush_sentence(out);
-                let title: String = value
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ")
-                    .chars()
-                    .filter(|c| !c.is_control())
-                    .take(MAX_SHEET_TITLE)
-                    .collect();
-                let title = if title.is_empty() {
-                    "Info Sheet".to_string()
-                } else {
-                    title
-                };
-                out.push(ReplyEvent::Sheet(title));
+                out.push(ReplyEvent::Sheet(sheet_title(value)));
                 self.on_sheet = Some(0);
+                self.sheet_line.clear();
+                self.sheet_code = false;
             }
             return true;
         }
@@ -1357,5 +1441,77 @@ mod tests {
         parser.push("[happy] Nothing cited.");
         parser.finish();
         assert!(parser.cited().is_empty());
+    }
+
+    /// The text of each sheet, in order, and what was said.
+    fn sheets_of(parser: &mut ReplyParser, chunks: &[&str]) -> (Vec<(String, String)>, String) {
+        let mut events = Vec::new();
+        for chunk in chunks {
+            events.extend(parser.push(chunk));
+        }
+        events.extend(parser.finish());
+        let mut sheets: Vec<(String, String)> = Vec::new();
+        let mut said = String::new();
+        for event in events {
+            match event {
+                ReplyEvent::Sheet(title) => sheets.push((title, String::new())),
+                ReplyEvent::SheetText(text) => sheets.last_mut().unwrap().1.push_str(&text),
+                ReplyEvent::Sentence(text) => said.push_str(&(text + "|")),
+                _ => {}
+            }
+        }
+        (sheets, said)
+    }
+
+    #[test]
+    fn a_second_message_of_an_answer_starts_the_sheet_over() {
+        let text = "[happy] Here it is. [sheet: Router] | A |\n|---|\n| 1 |\n\
+                    [happy] Pinging it now. [sheet: Router] | A |\n|---|\n| 2 |";
+        let bytes: Vec<&str> = text.split_inclusive(|_| true).collect();
+        for chunks in [vec![text], bytes] {
+            let (sheets, said) = sheets_of(&mut ReplyParser::with_sheet(true), &chunks);
+            assert_eq!(said, "Here it is.|Pinging it now.|");
+            assert_eq!(sheets.len(), 2, "{sheets:?}");
+            assert_eq!(sheets[1].0, "Router");
+            assert_eq!(sheets[1].1.trim(), "| A |\n|---|\n| 2 |");
+            assert!(!sheets[0].1.contains('['), "{sheets:?}");
+        }
+        // With no words between them.
+        let (sheets, said) = sheets_of(
+            &mut ReplyParser::with_sheet(true),
+            &["[sheet: One] first\n[she", "et: Two] second"],
+        );
+        assert_eq!((sheets.len(), said.as_str()), (2, ""));
+        assert_eq!(sheets[1], ("Two".to_string(), "second".to_string()));
+    }
+
+    #[test]
+    fn a_sheet_that_was_asked_for_keeps_its_title_and_all_of_the_reply() {
+        let mut parser = ReplyParser::with_sheet(true);
+        parser.open_sheet("Router");
+        let chunks = ["[happy] [sheet: X] first\n[happy] Now.\n[sheet: X] second"];
+        let mut events: Vec<ReplyEvent> = parser.push(chunks[0]);
+        events.extend(parser.finish());
+        let titles: Vec<&ReplyEvent> = events
+            .iter()
+            .filter(|e| matches!(e, ReplyEvent::Sheet(_)))
+            .collect();
+        assert_eq!(titles, [&ReplyEvent::Sheet("Router".to_string())]);
+        assert_eq!(
+            events.last(),
+            Some(&ReplyEvent::SheetText("second".to_string()))
+        );
+        let raw = |e: &ReplyEvent| matches!(e, ReplyEvent::SheetText(t) if t.contains('['));
+        assert!(!events.iter().any(raw), "{events:?}");
+    }
+
+    #[test]
+    fn what_only_looks_like_a_tag_stays_on_the_sheet() {
+        let text = "[sheet: Notes] [happy](https://example.com)\n```toml\n[happy]\na = 1\n```\n\
+                    - [x] done\nwrite [sheet: Title] there";
+        let (sheets, said) = sheets_of(&mut ReplyParser::with_sheet(true), &[text]);
+        assert_eq!(said, "");
+        assert_eq!(sheets.len(), 1);
+        assert_eq!(format!("[sheet: Notes] {}", sheets[0].1.trim()), text);
     }
 }
