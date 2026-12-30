@@ -1649,6 +1649,16 @@ impl VoiceLink {
         }
     }
 
+    /// What the user said was dealt with without the brain, and nothing
+    /// more is coming: the thinking ends, once a line still being said is
+    /// over. No follow-up window opens; the wake word is next.
+    pub fn settled(&mut self) {
+        if self.thinking() {
+            self.skip_next_follow_up();
+            self.reply_done(true, true);
+        }
+    }
+
     /// Nothing could be made of what the user said.
     pub fn not_understood(&mut self) {
         let outputs = self.core.event(Event::ReplyFailed);
