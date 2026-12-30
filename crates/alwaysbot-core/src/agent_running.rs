@@ -316,7 +316,8 @@ mod tests {
         assert_eq!(ids, [501, 700]);
         assert_eq!(found[0].began, 100_000 - 7200);
         assert_eq!(
-            works_in("/home/a/docs", &found[0].args),
+            // Windows joins the two with its own separator.
+            works_in("/home/a/docs", &found[0].args).replace('\\', "/"),
             "/home/a/docs/../shop"
         );
         assert_eq!(works_in("/home/a/docs", &found[1].args), "/home/a/docs");
