@@ -23,6 +23,8 @@ use serde_json::Value;
 
 /// How often the clock looks for due watches.
 const LOOK_EVERY: Duration = Duration::from_secs(30);
+/// Before something is told to be down it is asked once more, after this.
+const LOOK_AGAIN: Duration = Duration::from_secs(8);
 
 /// What one round of looks turned up.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -81,6 +83,16 @@ pub fn look_once(
         .filter(|w| matches!(w.kind, WatchKind::Mail { .. } | WatchKind::Tool))
         .map(|watch| (watch.id, calls::look(caller, watch)))
         .collect();
+    let lights: Vec<(u64, Result<Value, String>)> = due
+        .iter()
+        .filter_map(|watch| {
+            let WatchKind::Checks { checks, .. } = &watch.kind else {
+                return None;
+            };
+            let checks = checks.clone();
+            Some((watch.id, numbers(&Source::Checks { checks })))
+        })
+        .collect();
     let read = due.iter().any(|w| is_calendar(w)).then(calendar);
     let looked = Watches::update(&path, |saved| {
         let mut looked = Looked::default();
@@ -101,6 +113,15 @@ pub fn look_once(
                     let fresh = watch.take(&items, now);
                     looked.alerts.extend(watches::alerts(watch, &fresh, at));
                 }
+                Err(why) => failed(watch, &why, &mut looked),
+            }
+        }
+        for (id, answer) in lights {
+            let Some(watch) = saved.watches.iter_mut().find(|w| w.id == id) else {
+                continue;
+            };
+            match answer {
+                Ok(answer) => looked.alerts.extend(watch.lit(&answer, now, at)),
                 Err(why) => failed(watch, &why, &mut looked),
             }
         }
@@ -169,7 +190,22 @@ pub fn watch(tell: impl Fn(crate::engine::Command) + Send + 'static) {
                     &paths,
                     &Bridge::new(&paths.home),
                     &read,
-                    &|source| alwaysbot_brain::items::fetch(&paths, source).map_err(|t| t.why),
+                    &|source| {
+                        let look = || alwaysbot_brain::items::fetch(&paths, source);
+                        let mut found = look();
+                        // One lost answer, or a network that is only just
+                        // back, is not "down".
+                        let down = |answer: &Value| {
+                            let mut all = answer.as_array().into_iter().flatten();
+                            all.any(|one| one["state"] == "down")
+                        };
+                        if matches!(source, Source::Checks { .. }) && found.as_ref().is_ok_and(down)
+                        {
+                            std::thread::sleep(LOOK_AGAIN);
+                            found = look();
+                        }
+                        found.map_err(|t| t.why)
+                    },
                     now.timestamp(),
                     &at,
                 );
@@ -392,6 +428,20 @@ pub fn drop_one(paths: &Paths, id: u64) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+/// Saves `watch`, or changes how often the one for the same thing looks.
+pub fn keep(paths: &Paths, watch: Watch) -> Result<Watch, String> {
+    let watch = Watches::update(&file(paths), |saved| saved.put(watch))
+        .map_err(|e| format!("the watch could not be saved: {e}"))??;
+    activity::record(
+        paths,
+        Entry::new(Kind::Watch, "set a watch")
+            .target(watch.label.clone())
+            .allowed_by(AllowedBy::YouAsked)
+            .reach(Reach::ThisComputer),
+    );
+    Ok(watch)
 }
 
 /// Saves `watch` and says so in a sentence.

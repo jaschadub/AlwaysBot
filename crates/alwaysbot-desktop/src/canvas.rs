@@ -26,6 +26,8 @@ use alwaysbot_core::canvas::chart;
 use alwaysbot_core::canvas::compose;
 use alwaysbot_core::canvas::facts::{self, Item, Load, Topic};
 use alwaysbot_core::canvas::feeds::{self, Feed, Fetched, Offer, Trouble};
+use alwaysbot_core::canvas::item::monitor::{self, Monitor};
+use alwaysbot_core::canvas::item::Check;
 use alwaysbot_core::canvas::layout::{self, Rect};
 use alwaysbot_core::canvas::look::{Changes, Wish};
 use alwaysbot_core::canvas::music::{Card, Part};
@@ -33,6 +35,7 @@ use alwaysbot_core::canvas::surface::{Slot, Surface};
 use alwaysbot_core::handed::{Handed, Kind};
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::reach::Reach;
+use alwaysbot_core::watches::Watch;
 use alwaysbot_core::{activity, hours, strain, Config};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -70,6 +73,61 @@ pub fn is_open() -> bool {
     OPEN.load(Ordering::Relaxed)
 }
 
+/// What the user wrote about just now.
+#[derive(Default)]
+struct Talk {
+    /// The last address, which a later "it" can mean.
+    address: Option<(Check, Instant)>,
+    /// What the last message began to look after; "put it on the canvas"
+    /// is about that.
+    monitor: Option<Monitor>,
+}
+
+static TALK: Mutex<Talk> = Mutex::new(Talk {
+    address: None,
+    monitor: None,
+});
+/// How long an address is what "it" means.
+const TALKED_OF: Duration = Duration::from_secs(30 * 60);
+
+/// A request to look after an address, in the light of the ones before.
+fn monitored(text: &str, place: Place) -> Option<Monitor> {
+    let mut talk = TALK.lock().unwrap_or_else(|e| e.into_inner());
+    let before = talk.monitor.take();
+    if let Some(check) = monitor::address(text) {
+        talk.address = Some((check, Instant::now()));
+    }
+    let last = talk.address.as_ref();
+    let last = last.filter(|(_, at)| at.elapsed() < TALKED_OF);
+    let mut found = monitor::asked(text, last.map(|(check, _)| check));
+    if found.is_none() && ask::understand(text, place) == Some(Ask::Last) {
+        found = before.map(|before| Monitor {
+            card: true,
+            ..before
+        });
+    }
+    let mut found = found?;
+    found.card |= place.on_canvas || place.open;
+    talk.monitor = Some(found.clone());
+    Some(found)
+}
+
+/// Does what an answer to `ask` promises, and says it.
+pub fn answer(ask: &Ask) -> String {
+    let monitor = match ask {
+        Ask::Monitor(monitor) => monitor,
+        Ask::On(_, ask) => return answer(ask),
+        ask => return line(ask),
+    };
+    let kept = Paths::discover()
+        .map_err(|e| e.to_string())
+        .and_then(|paths| crate::watches::keep(&paths, Watch::monitor(monitor, now())));
+    match kept {
+        Ok(_) => monitor.line(),
+        Err(why) => sentence(&why),
+    }
+}
+
 /// What a message in the chat, or something said aloud, wants of the
 /// canvas.
 pub fn wanted(text: &str) -> Option<Ask> {
@@ -85,6 +143,9 @@ pub fn wanted(text: &str) -> Option<Ask> {
 /// What `text` wants, the tools the user turned on included.
 /// `may_name_a_tool` is unset for words that are not about the canvas.
 fn understand(text: &str, place: Place, may_name_a_tool: bool) -> Option<Ask> {
+    if let Some(monitor) = monitored(text, place) {
+        return Some(Ask::Monitor(monitor));
+    }
     let boards = BOARDS.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if let Some(wish) = boards.understand(text, place.on_canvas, place.open) {
         return Some(Ask::Board(wish));
@@ -140,6 +201,8 @@ struct Stream {
     id: String,
     text: String,
     drawn: Instant,
+    /// The chats already have a line that names its sheet.
+    named: bool,
 }
 
 /// The last reading of a topic.
@@ -704,6 +767,16 @@ pub fn act(app: &AppHandle, ask: Ask) {
         change(app, |state| state.turn_to(&board));
         return act(app, *ask);
     }
+    if let Ask::Monitor(monitor) = &ask {
+        // What looks after it is saved by then; this is only its card.
+        if monitor.card {
+            open(app);
+            if let Err(why) = items::put_up(app, monitor.item()) {
+                trouble(app, &why);
+            }
+        }
+        return;
+    }
     // Everything else is to be seen.
     open(app);
     let made = match &ask {
@@ -750,7 +823,7 @@ impl State {
             | Ask::WhichBuilds
             | Ask::Write { .. } => {}
             // The brain may be needed, so these are begun apart.
-            Ask::Item(_) | Ask::Shape(_) => {}
+            Ask::Item(_) | Ask::Shape(_) | Ask::Monitor(_) => {}
             Ask::On(board, ask) => {
                 self.turn_to(&board)?;
                 self.act(*ask)?;
@@ -955,7 +1028,23 @@ pub fn took(app: &AppHandle, event: &ChatEvent) -> bool {
             if !is_open() {
                 return false;
             }
+            // Another message of the same answer writes the same sheet over;
+            // one with another title is a sheet of its own.
+            let again = state(app).and_then(|mut state| {
+                let state = &mut *state;
+                let stream = state.stream.as_mut()?;
+                let same = state.shelf.board().sheet(&stream.id)?.title == *title;
+                if same {
+                    stream.named = !stream.text.trim().is_empty() || stream.named;
+                    stream.text.clear();
+                }
+                Some(same)
+            });
+            if again == Some(true) {
+                return true;
+            }
             let started = change(app, |state| {
+                state.finish();
                 let origin = Origin::Bot {
                     by: String::new(),
                     away: false,
@@ -970,6 +1059,7 @@ pub fn took(app: &AppHandle, event: &ChatEvent) -> bool {
                     id,
                     text: String::new(),
                     drawn: Instant::now(),
+                    named: false,
                 });
                 Ok::<(), String>(())
             });
@@ -996,7 +1086,7 @@ pub fn took(app: &AppHandle, event: &ChatEvent) -> bool {
                 };
                 let empty = stream.text.trim().is_empty();
                 stream.text.push_str(text);
-                let begun = empty && !stream.text.trim().is_empty();
+                let begun = empty && !stream.text.trim().is_empty() && !stream.named;
                 if !begun && stream.drawn.elapsed() < DRAW_EVERY {
                     return true;
                 }
@@ -1800,6 +1890,14 @@ pub fn canvas_say(app: AppHandle, text: String, busy: bool) -> Result<Said, Stri
         Some(Ask::Close) => {
             act(&app, Ask::Close);
             Ok(Said::default())
+        }
+        Some(ask @ Ask::Monitor(_)) => {
+            let line = answer(&ask);
+            act(&app, ask);
+            Ok(Said {
+                line: Some(line),
+                alone: false,
+            })
         }
         Some(ask) => {
             let line = line(&ask);

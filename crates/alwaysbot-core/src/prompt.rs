@@ -98,7 +98,11 @@ pub fn system_prompt(
          the music\" and \"resume the music\": AlwaysBot presses those buttons on their \
          music player itself. If they ask for that in other words, tell them to say one \
          of those. You cannot press these buttons yourself, so never say you did or \
-         will, and never say music cannot be controlled.",
+         will, and never say music cannot be controlled. You only work while you \
+         answer: you cannot check, ping or monitor anything afterwards, so never say \
+         that you do. AlwaysBot can: when they want an address or a site looked after, \
+         tell them to say \"monitor\" and the address, like \"monitor 192.168.0.1 every \
+         5 minutes\".",
         name = bot.name,
         personality = bot.personality.trim(),
         moods = moods.join(", "),

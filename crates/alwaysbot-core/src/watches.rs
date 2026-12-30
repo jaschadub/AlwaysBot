@@ -21,8 +21,9 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::canvas::item::monitor::Monitor;
 use crate::canvas::item::rule::{self, Aim, Rule};
-use crate::canvas::item::Source;
+use crate::canvas::item::{Check, Source};
 use crate::card;
 
 /// The file, in AlwaysBot's folder.
@@ -79,6 +80,13 @@ pub enum WatchKind {
         /// When it was told last.
         #[serde(default)]
         told: i64,
+    },
+    /// Whether devices, servers and sites answer.
+    Checks {
+        checks: Vec<Check>,
+        /// Those that were down at the last look, by what they are.
+        #[serde(default)]
+        down: Vec<String>,
     },
 }
 
@@ -233,6 +241,75 @@ impl Watch {
         }
     }
 
+    /// A watch for something going down or coming back.
+    pub fn monitor(monitor: &Monitor, now: i64) -> Self {
+        Self {
+            label: format!("{} going down or coming back", monitor.check.called()),
+            every_minutes: monitor.minutes,
+            out_loud: monitor.out_loud,
+            kind: WatchKind::Checks {
+                checks: vec![monitor.check.clone()],
+                down: Vec::new(),
+            },
+            ..Self::calendar(1, now)
+        }
+    }
+
+    /// The least minutes between two looks: what answers or not is asked
+    /// more cheaply than a mail program.
+    fn least(&self) -> u32 {
+        match self.kind {
+            WatchKind::Checks { .. } => 1,
+            _ => MIN_MINUTES,
+        }
+    }
+
+    /// Takes in how the checks went. Returns an alert for each that went
+    /// down or came back since the last look, and for one that is down at
+    /// the first.
+    pub fn lit(&mut self, answer: &Value, now: i64, at: &str) -> Vec<Alert> {
+        let WatchKind::Checks { checks, down } = &mut self.kind else {
+            return Vec::new();
+        };
+        self.checked = Some(now);
+        self.failing = None;
+        let mut alerts = Vec::new();
+        for check in checks {
+            let mut records = answer.as_array().into_iter().flatten();
+            let Some(record) = records.find(|record| record["what"] == check.what.as_str()) else {
+                continue;
+            };
+            let was = down.iter().position(|what| *what == check.what);
+            let is = matches!(record["state"].as_str(), Some("down" | "missing" | "old"));
+            let name = check.called();
+            let sentence = match (was, is) {
+                (None, true) => {
+                    down.push(check.what.clone());
+                    let why = card::plain(record["detail"].as_str().unwrap_or_default(), 120);
+                    match why.is_empty() {
+                        true => format!("{name} is down."),
+                        false => format!("{name} is down: {why}."),
+                    }
+                }
+                (Some(at), false) => {
+                    down.remove(at);
+                    format!("{name} is back up.")
+                }
+                _ => continue,
+            };
+            alerts.push(Alert {
+                watch: self.id,
+                label: format!("{name} is {}", if is { "down" } else { "back up" }),
+                small: at.to_string(),
+                spoken: sentence.clone(),
+                sentence,
+                titles: Vec::new(),
+                out_loud: self.out_loud,
+            });
+        }
+        alerts
+    }
+
     /// Takes in what the source of a number answered. Returns the alert
     /// when the limit was passed since the last look.
     pub fn measure(&mut self, answer: &Value, now: i64, at: &str) -> Result<Option<Alert>, String> {
@@ -312,7 +389,10 @@ impl Watch {
     pub fn sender(&self) -> Option<String> {
         match &self.kind {
             WatchKind::Mail { name, address } => Some(name.clone().unwrap_or(address.clone())),
-            WatchKind::Tool | WatchKind::Calendar { .. } | WatchKind::Number { .. } => None,
+            WatchKind::Tool
+            | WatchKind::Calendar { .. }
+            | WatchKind::Number { .. }
+            | WatchKind::Checks { .. } => None,
         }
     }
 
@@ -321,7 +401,7 @@ impl Watch {
         match self.checked {
             None => true,
             Some(at) => {
-                let every = i64::from(self.every_minutes.clamp(MIN_MINUTES, MAX_MINUTES)) * 60;
+                let every = i64::from(self.every_minutes.clamp(self.least(), MAX_MINUTES)) * 60;
                 // A clock set back counts as due, so a watch never stalls.
                 now < at || now - at >= every
             }
@@ -461,9 +541,28 @@ impl Watches {
             .max(self.watches.iter().map(|w| w.id).max().unwrap_or(0))
             + 1;
         watch.id = self.next_id;
-        watch.every_minutes = watch.every_minutes.clamp(MIN_MINUTES, MAX_MINUTES);
+        watch.every_minutes = watch.every_minutes.clamp(watch.least(), MAX_MINUTES);
         self.watches.push(watch.clone());
         Ok(watch)
+    }
+
+    /// Whether a watch looks after what goes by `name`.
+    pub fn looks_after(&self, name: &str) -> bool {
+        let named = |check: &Check| check.called().eq_ignore_ascii_case(name);
+        self.watches.iter().any(|watch| {
+            matches!(&watch.kind, WatchKind::Checks { checks, .. } if checks.iter().any(named))
+        })
+    }
+
+    /// Adds `watch`, or puts it in the place of the one for the same thing:
+    /// asking again changes how often.
+    pub fn put(&mut self, watch: Watch) -> Result<Watch, String> {
+        let Some(same) = self.watches.iter_mut().find(|w| same_target(w, &watch)) else {
+            return self.add(watch);
+        };
+        same.every_minutes = watch.every_minutes.clamp(watch.least(), MAX_MINUTES);
+        same.out_loud = watch.out_loud;
+        Ok(same.clone())
     }
 
     /// Removes the watches `which` picks and returns them.
@@ -482,6 +581,13 @@ impl Watches {
             Which::All => self.watches.iter().collect(),
             Which::Number(n) => self.watches.get(n.wrapping_sub(1)).into_iter().collect(),
             Which::Words(words) if words.trim().is_empty() => Vec::new(),
+            // "Stop pinging it" is clear when there is only one.
+            Which::Words(words)
+                if matches!(words.to_lowercase().trim(), "it" | "that" | "this")
+                    && self.watches.len() == 1 =>
+            {
+                self.watches.iter().collect()
+            }
             Which::Words(words) => {
                 let words = words.to_lowercase();
                 self.watches
@@ -496,7 +602,9 @@ impl Watches {
                             WatchKind::Calendar { .. } => {
                                 hay.push_str(" meetings events appointments schedule");
                             }
-                            WatchKind::Tool | WatchKind::Number { .. } => {}
+                            WatchKind::Tool
+                            | WatchKind::Number { .. }
+                            | WatchKind::Checks { .. } => {}
                         }
                         hay.contains(&words) || name_fits(&hay, &words)
                     })
@@ -531,6 +639,7 @@ fn same_target(a: &Watch, b: &Watch) -> bool {
                 source: y, rule: b, ..
             },
         ) => x == y && a == b,
+        (WatchKind::Checks { checks: x, .. }, WatchKind::Checks { checks: y, .. }) => x == y,
         _ => false,
     }
 }
@@ -601,7 +710,9 @@ const ASKS: [&str; 12] = [
 
 const MAIL_WORDS: [&str; 6] = ["e-mail", "email", "mail", "message", "messages", "emails"];
 
-const STOPS: [&str; 7] = [
+const STOPS: [&str; 9] = [
+    "stop monitoring",
+    "stop pinging",
     "stop watching",
     "stop alerting me",
     "stop telling me",
@@ -1856,5 +1967,47 @@ mod tests {
         assert_eq!(args["filter"]["and"][0]["from"], "dana@example.com");
         assert_eq!(args["filter"]["and"][2]["date"]["after"], "2026-12-17");
         assert_eq!(args["limit"], MAIL_LIMIT);
+    }
+
+    #[test]
+    fn what_goes_down_and_comes_back_is_told_once() {
+        use crate::canvas::item::monitor;
+        let asked = |text: &str| Watch::monitor(&monitor::asked(text, None).unwrap(), 0);
+        let mut watch = asked("monitor 192.168.0.1 every minute");
+        assert_eq!(watch.label, "192.168.0.1 going down or coming back");
+        let answer = |state: &str, detail: &str| {
+            serde_json::json!([{
+                "name": "192.168.0.1", "what": "ping:192.168.0.1",
+                "state": state, "detail": detail,
+            }])
+        };
+        let mut told = |state: &str| -> Vec<String> {
+            let alerts = watch.lit(&answer(state, "it does not answer"), 60, "now");
+            alerts.into_iter().map(|a| a.sentence).collect()
+        };
+        assert!(told("up").is_empty());
+        assert_eq!(told("down"), ["192.168.0.1 is down: it does not answer."]);
+        assert!(told("down").is_empty());
+        assert_eq!(told("up"), ["192.168.0.1 is back up."]);
+        assert!(told("slow").is_empty());
+
+        let mut watches = Watches::default();
+        watches.put(watch).unwrap();
+        let again = watches
+            .put(asked("ping 192.168.0.1 every 10 minutes"))
+            .unwrap();
+        assert_eq!((watches.watches.len(), again.every_minutes), (1, 10));
+        assert!(watches.looks_after("192.168.0.1"));
+        for text in [
+            "stop watching 192.168.0.1",
+            "stop monitoring 192.168.0.1",
+            "stop pinging it",
+        ] {
+            let Some(Asked::Stop(which)) = understand(text) else {
+                panic!("{text}: {:?}", understand(text));
+            };
+            let mut watches = watches.clone();
+            assert_eq!(watches.remove(&which).len(), 1, "{text}");
+        }
     }
 }
