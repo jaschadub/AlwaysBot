@@ -2276,6 +2276,7 @@ fn main() {
             updates::update_download,
             canvas::canvas_now,
             canvas::canvas_do,
+            canvas::canvas_means,
             canvas::canvas_say,
             canvas::canvas_to_chat,
             canvas::canvas_ask,
@@ -2287,7 +2288,6 @@ fn main() {
             canvas::canvas_pin,
             canvas::canvas_resize,
             canvas::tiling::canvas_tile,
-            canvas::items::canvas_shape,
             canvas::items::canvas_export
         ])
         .build(tauri::generate_context!())

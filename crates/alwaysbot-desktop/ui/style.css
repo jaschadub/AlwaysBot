@@ -903,6 +903,33 @@ textarea:focus-visible {
   font: inherit;
   cursor: pointer;
 }
+#about.event {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-self: stretch;
+  gap: 2px 0;
+  padding: 0 0 6px 9px;
+}
+#about q {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  max-height: 84px;
+  margin-right: 9px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-family: ui-monospace, monospace;
+  quotes: none;
+  user-select: text;
+}
+#about small {
+  grid-column: 1 / -1;
+  margin-right: 9px;
+  font-size: 11px;
+}
+#about [hidden] {
+  display: none;
+}
 /* The chat commands, shown while a message starts with "/" (slash.js). */
 #suggest {
   flex: none;

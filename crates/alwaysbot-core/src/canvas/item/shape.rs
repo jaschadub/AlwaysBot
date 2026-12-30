@@ -2,7 +2,7 @@
 //! table", "only five". What is understood here needs no brain. The whole
 //! message has to be such a change, so that nothing else is taken for one.
 
-use super::{data, Item, Kind, Piece, Size, Source, MAX_SHOWN};
+use super::{data, monitor, Coin, Item, Kind, Piece, Size, Source, MAX_SHOWN};
 
 const NUMBERS: [&str; 13] = [
     "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
@@ -48,6 +48,17 @@ pub fn shape(item: &Item, text: &str, fields: &[String], own: bool) -> Option<(I
         clean = clean.strip_prefix(start).unwrap_or(clean);
     }
     clean = clean.strip_suffix(" please").unwrap_or(clean);
+    // "Add solana to this card", "show this card in euros".
+    for end in [
+        " to this card",
+        " to the card",
+        " from this card",
+        " on this card",
+    ] {
+        clean = clean.strip_suffix(end).unwrap_or(clean);
+    }
+    let short = clean.replace("this card", "it");
+    let clean = short.as_str();
     size(item, clean)
         .or_else(|| order(item, clean, fields))
         .or_else(|| how_many(item, clean, own))
@@ -55,6 +66,9 @@ pub fn shape(item: &Item, text: &str, fields: &[String], own: bool) -> Option<(I
         .or_else(|| finding(item, clean, fields))
         .or_else(|| drawn_as(item, clean))
         .or_else(|| pace(item, clean))
+        .or_else(|| money(item, clean))
+        .or_else(|| one_more(item, text, clean))
+        .or_else(|| one_less(item, clean))
         .or_else(|| own.then(|| rename(item, text, clean)).flatten())
         .or_else(|| own.then(|| without(item, clean, fields)).flatten())
 }
@@ -338,6 +352,203 @@ fn pace(item: &Item, text: &str) -> Option<(Item, String)> {
     let mut next = item.clone();
     next.minutes = minutes;
     Some((next, format!("read every {every}")))
+}
+
+/// The code of a currency by its everyday name: "euros", "swiss francs".
+fn currency(name: &str) -> Option<&'static str> {
+    let name = name.strip_prefix("the ").unwrap_or(name);
+    let name = name.strip_prefix("us ").unwrap_or(name);
+    data::currency(name).or_else(|| {
+        let one = |name: &str| name.trim_end_matches('s').to_lowercase();
+        let mut codes = data::currencies();
+        codes.find(|code| data::currency_name(code).is_some_and(|full| one(full) == one(name)))
+    })
+}
+
+/// "In euros", "show it in yen".
+fn money(item: &Item, text: &str) -> Option<(Item, String)> {
+    let name = [
+        "in ",
+        "show it in ",
+        "show this in ",
+        "show them in ",
+        "make it ",
+        "change it to ",
+        "switch it to ",
+        "switch to ",
+        "change to ",
+        "use ",
+        "price in ",
+        "prices in ",
+        "convert it to ",
+    ]
+    .iter()
+    .find_map(|start| text.strip_prefix(start))?;
+    let code = currency(name)?;
+    let mut next = item.clone();
+    match &mut next.source {
+        Source::Prices { currency, .. } => *currency = code.to_string(),
+        Source::Rates { base, quotes } => {
+            let old = std::mem::replace(base, code.to_string());
+            match quotes.iter_mut().find(|quote| *quote == code) {
+                Some(quote) => quote.clone_from(&old),
+                None if old == code => {}
+                None => quotes.insert(0, old.clone()),
+            }
+            for piece in &mut next.pieces {
+                piece.label = piece
+                    .label
+                    .replace(&format!("1 {old}"), &format!("1 {code}"));
+            }
+        }
+        // What the user wrote down themselves is not converted.
+        _ => return None,
+    }
+    for piece in &mut next.pieces {
+        if !piece.money.is_empty() {
+            piece.money = code.to_string();
+        }
+    }
+    next.check().ok()?;
+    let said = data::currency_name(code).unwrap_or(code);
+    Some((next, format!("in {said}")))
+}
+
+/// "Add bitcoin", "also show the yen", "add nas:22".
+fn one_more(item: &Item, text: &str, clean: &str) -> Option<(Item, String)> {
+    let starts = ["also add ", "add ", "also show ", "with ", "and "];
+    let name = starts.iter().find_map(|start| clean.strip_prefix(start))?;
+    let name = name.strip_suffix(" too").unwrap_or(name);
+    let name = name.strip_prefix("the ").unwrap_or(name);
+    let mut next = item.clone();
+    let said = match &mut next.source {
+        // How much of it the user holds is not known.
+        Source::Prices { coins, .. } if coins.iter().all(|coin| coin.amount.is_empty()) => {
+            let code = data::coin(name)?;
+            if coins.iter().any(|coin| coin.code == code) {
+                return None;
+            }
+            coins.push(Coin {
+                code: code.to_string(),
+                amount: String::new(),
+            });
+            data::coin_name(code).unwrap_or(code).to_string()
+        }
+        Source::Rates { base, quotes } => {
+            let code = currency(name)?;
+            if base == code || quotes.iter().any(|quote| quote == code) {
+                return None;
+            }
+            quotes.push(code.to_string());
+            data::currency_name(code).unwrap_or(code).to_string()
+        }
+        Source::Checks { checks } => {
+            // As it was written: a path keeps its capitals.
+            let last = text.split_whitespace().last()?;
+            let check = monitor::target(last.trim_end_matches(['.', '!']))?;
+            if checks.iter().any(|there| there.what == check.what) {
+                return None;
+            }
+            let said = check.called();
+            checks.push(check);
+            said
+        }
+        _ => return None,
+    };
+    // One coin has a line of its own; several stand below each other.
+    if let Source::Prices { coins, currency } = &next.source {
+        if next.pieces.iter().all(|piece| piece.kind == Kind::Line) {
+            next = super::watchlist(coins.clone(), currency);
+        }
+    }
+    next.check().ok()?;
+    Some((next, format!("with {said}")))
+}
+
+/// "Without bitcoin", "remove the yen".
+fn one_less(item: &Item, text: &str) -> Option<(Item, String)> {
+    let starts = ["without ", "remove ", "drop ", "take out "];
+    let name = starts.iter().find_map(|start| text.strip_prefix(start))?;
+    let name = name.strip_prefix("the ").unwrap_or(name);
+    let mut next = item.clone();
+    let (before, after) = match &mut next.source {
+        Source::Prices { coins, .. } => {
+            let code = data::coin(name)?;
+            let before = coins.len();
+            coins.retain(|coin| coin.code != code);
+            (before, coins.len())
+        }
+        Source::Rates { quotes, .. } => {
+            let code = currency(name)?;
+            let before = quotes.len();
+            quotes.retain(|quote| quote != code);
+            (before, quotes.len())
+        }
+        Source::Checks { checks } => {
+            let before = checks.len();
+            checks.retain(|check| {
+                check.called().to_lowercase() != name && check.what.to_lowercase() != name
+            });
+            (before, checks.len())
+        }
+        _ => return None,
+    };
+    (after < before && after > 0).then(|| (next, format!("without {name}")))
+}
+
+/// What can be said to change `item`, for picking: only words that
+/// [`shape`] understands and that change something.
+pub fn ideas(item: &Item, fields: &[String]) -> Vec<String> {
+    let mut all: Vec<String> = Vec::new();
+    let mut offer = |texts: &[&str]| all.extend(texts.iter().map(|text| text.to_string()));
+    match &item.source {
+        Source::Prices { coins, currency } => {
+            if currency != "EUR" {
+                offer(&["in euros"]);
+            }
+            if currency != "USD" {
+                offer(&["in dollars"]);
+            }
+            offer(&["add bitcoin", "add ethereum", "add solana"]);
+            if let Some(last) = coins.last().filter(|_| coins.len() > 2) {
+                let name = data::coin_name(&last.code).unwrap_or(&last.code);
+                offer(&[&format!("without {}", name.to_lowercase())]);
+            }
+        }
+        Source::Rates { base, .. } => {
+            offer(&[if base == "EUR" {
+                "in dollars"
+            } else {
+                "in euros"
+            }]);
+            offer(&["add yen", "add pesos"]);
+        }
+        _ => {}
+    }
+    let many = matches!(
+        item.source,
+        Source::Skill { .. }
+            | Source::Tool { .. }
+            | Source::File { .. }
+            | Source::Web { .. }
+            | Source::Sample { .. }
+    );
+    let has = |kind| item.pieces.iter().any(|piece| piece.kind == kind);
+    if many && item.pieces.iter().any(|piece| piece.kind.lists()) {
+        if has(Kind::Pictures) {
+            offer(&["bigger covers"]);
+        }
+        if !has(Kind::Table) {
+            offer(&["as a table"]);
+        }
+        if !has(Kind::Cards) {
+            offer(&["as cards"]);
+        }
+        offer(&["only five", "reverse the order", "add a search box"]);
+    }
+    all.retain(|text| shape(item, text, fields, true).is_some_and(|(next, _)| next != *item));
+    all.truncate(6);
+    all
 }
 
 fn rename(item: &Item, text: &str, clean: &str) -> Option<(Item, String)> {

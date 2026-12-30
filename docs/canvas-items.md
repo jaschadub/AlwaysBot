@@ -9,8 +9,8 @@ you keep it. From then on it refreshes by itself, without asking your brain.
 
 ## Make one
 
-Type it in the box on the canvas, or say it or write it in the chat while
-the canvas is open:
+Type it [anywhere on the canvas](canvas.md#getting-things-onto-it), or say it
+or write it in the chat while the canvas is open:
 
 - "make me a wall of my record covers"
 - "build a tracker for ~/runs.csv"
@@ -21,7 +21,7 @@ the canvas is open:
 - "status lights for example.com, nas:22 and ~/Backups"
 - "button to turn off the desk lamp"
 
-**▾** beside the box has a few to start from, and the ones you kept.
+**+** at the bottom left has a few to start from, and the ones you kept.
 
 Your brain picks where the data comes from and which ready-made pieces show
 it. It does not write a program. An item reads and draws, and does nothing
@@ -31,21 +31,25 @@ line above but the first two is so common that no brain is asked.
 
 ## Shape it
 
-With the item in front, say or type what should change:
+Select the item and type what should change, or say it with the item in
+front. By name works anywhere: "sort the records card by value".
 
 | Say | What happens |
 |---|---|
 | "bigger covers", "smaller pictures" | Pictures in three sizes |
 | "sort by value", "reverse the order" | Another order. The five newest stay the five newest |
 | "show only ten", "show all" | How many |
+| "in euros", "in yen" | Another currency for prices |
+| "add solana", "remove bitcoin", "add nas:22" | One more, or one less, on a card of prices or status lights |
 | "as a table", "as a wall", "as a pie chart" | Another piece for the same data |
 | "as a kanban board", "group by who" | Columns of cards, and what they stand for |
 | "tabs by genre", "add a search box" | [Something to find entries with](#find-something) |
 | "tell me when groceries goes over 600" | [An alert](#be-told-about-a-limit) |
 | "refresh every hour" | How often it is read |
 
-**✎** on the item has the same as buttons, and a box for anything else, such
-as "put the total on top", which your brain works out. Every change is shown
+**✎** on the item opens a line beside it with suggestions and the same choices
+as buttons. Type anything else there, such as "put the total on top", which
+your brain works out. Every change is shown
 first: **Keep it** or **Change back**. "Keep it" and "undo" work in words too,
 for a minute.
 
@@ -79,7 +83,7 @@ open it. Other items can read the same list: "a pie chart of my expenses".
 
 ![A kanban board of a task file, next to a card with two sources](images/canvas-kanban.png)
 
-"Make me a kanban board" starts an empty one, in the canvas's box or in the
+"Make me a kanban board" starts an empty one, on the canvas or in the
 chat, also while the canvas is closed. "Kanban board for the garden with To do,
 Growing and Done" names it and its columns.
 Type a card under a column and drag it along. With a card selected, the arrow
@@ -92,9 +96,14 @@ is, and the sheet says so.
 
 ### Status lights
 
-Each light is a web address, a server and port (`nas:22`), or a file or folder
+Each light is a web address, a server and port (`nas:22`), a device that
+answers a ping (`192.168.0.1`), or a file or folder
 on this computer that should have changed within a time, such as a backup. The
 data of any other item with a state in it can be shown as lights too.
+
+Lights look while the canvas is open. To be told when something goes down, say
+"monitor 192.168.0.1": that [goes on with the canvas
+closed](watches.md#a-device-a-server-or-a-site).
 
 ### Buttons
 

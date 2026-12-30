@@ -352,6 +352,9 @@ pub fn forget(
     if let Some(folder) = memory.folder() {
         let mentioned = |text: &str| mentions.iter().any(|m| m.in_text(text));
         report.activity = crate::activity::redact_in(folder, apply, mentioned).unwrap_or(0);
+        if apply {
+            crate::canvas::since::wipe_in(folder);
+        }
         report.sheets = crate::canvas::board::redact_in(folder, apply, mentioned).unwrap_or(0)
             + crate::canvas::item::redact_in(folder, apply, mentioned)
             + crate::canvas::item::own::redact_in(folder, apply, mentioned);

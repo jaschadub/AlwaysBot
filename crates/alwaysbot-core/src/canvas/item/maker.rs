@@ -7,6 +7,7 @@ use std::fmt::Write as _;
 
 use serde_json::Value;
 
+use super::monitor;
 use super::{
     data, own, shape, Action, Check, Coin, How, Item, Kind, Piece, Second, Size, Source, Tap,
     MAX_PIECES, MAX_SHOWN,
@@ -533,6 +534,11 @@ pub fn quick(wish: &str) -> Option<Item> {
             None => super::converter("USD", &["EUR", "GBP", "JPY", "CAD", "CHF", "AUD"]),
         });
     }
+    // "Add bitcoin" is for the card that is there.
+    let thing = ["price", "prices", "chart", "card", "watchlist", "tracker"];
+    if words.first() == Some(&"add") && !thing.iter().any(|word| has(word)) {
+        return None;
+    }
     // Every other word has to be one that changes nothing.
     let mut coins: Vec<Coin> = Vec::new();
     let mut amount = String::new();
@@ -610,6 +616,14 @@ const FILLER: &[&str] = &[
     "can",
     "could",
     "you",
+    "add",
+    "put",
+    "pin",
+    "up",
+    "new",
+    "current",
+    "latest",
+    "now",
 ];
 
 /// The words in small letters, without what stands around them.
@@ -1117,6 +1131,17 @@ pub fn logged(wish: &str) -> Option<Item> {
 }
 
 /// "Status lights for example.com, nas:22 and ~/Backups".
+/// "Status lights for nas:22 and example.com", which only the canvas has.
+pub fn lights_asked(text: &str) -> bool {
+    let lower = text.trim().to_lowercase();
+    let asks = [
+        "how ", "what ", "what's ", "why ", "is ", "are ", "do ", "does ", "which ",
+    ];
+    lower.contains("status light")
+        && !asks.iter().any(|ask| lower.starts_with(ask))
+        && lights(text).is_some()
+}
+
 fn lights(wish: &str) -> Option<Item> {
     let words = bare(wish);
     let says = |all: &[&str]| words.iter().any(|w| all.contains(&w.as_str()));
@@ -1129,42 +1154,17 @@ fn lights(wish: &str) -> Option<Item> {
         .split_whitespace()
         .map(|w| w.trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | '.' | ';' | '“' | '”')))
         .filter_map(|word| {
-            let site = !word.contains([':', '/', '\\'])
-                && word.split('.').count() >= 2
-                && word.split('.').all(|part| !part.is_empty())
-                && word
-                    .rsplit('.')
-                    .next()?
-                    .chars()
-                    .all(|c| c.is_ascii_alphabetic());
-            let what = match site {
-                true => format!("https://{}", word.to_lowercase()),
-                false => word.to_string(),
-            };
-            let check = Check {
-                name: String::new(),
-                hours: 0,
-                what,
-            };
-            let looks = check.looks()?;
+            let check = monitor::target(word)?;
             // A backup is only good when it is new.
-            let backup = looks == super::Looks::File && word.to_lowercase().contains("backup");
+            let backup =
+                check.looks() == Some(super::Looks::File) && word.to_lowercase().contains("backup");
             Some(Check {
                 hours: if backup { 26 } else { 0 },
                 ..check
             })
         })
         .collect();
-    let item = Item::new(
-        "Status",
-        Source::Checks { checks },
-        vec![Piece {
-            title: "name".to_string(),
-            value: "state".to_string(),
-            detail: "detail".to_string(),
-            ..Piece::new(Kind::Status)
-        }],
-    );
+    let item = monitor::lights(checks);
     item.check().is_ok().then_some(item)
 }
 

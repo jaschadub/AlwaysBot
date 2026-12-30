@@ -26,6 +26,7 @@ pub mod data;
 pub mod draw;
 pub mod live;
 pub mod maker;
+pub mod monitor;
 pub mod own;
 pub mod rule;
 pub mod shape;
@@ -149,7 +150,7 @@ pub enum Source {
 pub struct Check {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
-    /// `https://…`, `host:port`, or a whole path.
+    /// `https://…`, `host:port`, `ping:host`, or a whole path.
     pub what: String,
     /// The most hours since the file or folder last changed; any when 0.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -161,6 +162,8 @@ pub struct Check {
 pub enum Looks {
     Site,
     Port,
+    /// Whether a device answers at all.
+    Ping,
     File,
 }
 
@@ -174,6 +177,16 @@ impl Check {
         }
         if what.starts_with("~/") || Path::new(what).is_absolute() {
             return Some(Looks::File);
+        }
+        if let Some(host) = what.strip_prefix("ping:") {
+            // It is handed to a program, which must not take it for an
+            // option.
+            let named = host
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':'));
+            let fine = named && !host.is_empty() && !host.starts_with(['-', ':']);
+            let fine = fine || host.parse::<std::net::Ipv6Addr>().is_ok();
+            return (fine && host.len() <= 253).then_some(Looks::Ping);
         }
         let (host, port) = what.rsplit_once(':')?;
         let named = host
@@ -194,6 +207,7 @@ impl Check {
                 let path = self.what.trim_end_matches(['/', '\\']);
                 path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()
             }
+            Some(Looks::Ping) => self.what["ping:".len()..].to_string(),
             _ => self.what.clone(),
         }
     }
@@ -463,8 +477,8 @@ impl Source {
                 };
                 if !few(checks.len()) || !checks.iter().all(fine) {
                     return Err(format!(
-                        "Name 1 to {MAX_CODES} things to check: https://…, host:port, or a \
-                         whole path."
+                        "Name 1 to {MAX_CODES} things to check: https://…, host:port, \
+                         ping:host, or a whole path."
                     ));
                 }
             }

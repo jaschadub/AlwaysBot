@@ -601,6 +601,8 @@ pub async fn take_turn_full(
              again, or ask for a reminder"
                 .to_string(),
         );
+    } else if let Some(note) = made_up_watch(memory, &events, began) {
+        notes_after.push(note);
     }
     if private {
         // Nothing was kept, so nothing is handed back as remembered either:
@@ -635,6 +637,50 @@ fn broken_promise(memory: &Memory, events: &[ReplyEvent], began: i64) -> bool {
             .any(|job| job.ended.is_none() || job.started >= began)
     });
     !working
+}
+
+/// What to say when the reply claims that something is looked at again and
+/// again, and no watch of AlwaysBot's own does it.
+fn made_up_watch(memory: &Memory, events: &[ReplyEvent], began: i64) -> Option<String> {
+    use alwaysbot_core::canvas::item::monitor;
+    use alwaysbot_core::{jobs, watches};
+    let said = stored_text(events);
+    let reminds = |event: &ReplyEvent| matches!(event, ReplyEvent::Remind { .. });
+    if !jobs::claims_to_watch(&said) || events.iter().any(reminds) {
+        return None;
+    }
+    let address = monitor::address(&said).map(|check| check.called());
+    if let Some(home) = memory.folder() {
+        let saved = watches::Watches::load(&home.join(watches::FILE));
+        if address
+            .as_deref()
+            .is_some_and(|name| saved.looks_after(name))
+        {
+            return None;
+        }
+        let agent = jobs::all(home)
+            .iter()
+            .any(|job| job.ended.is_none() || job.started >= began);
+        if agent {
+            let how = match &address {
+                Some(name) => format!("say \u{201c}monitor {name}\u{201d}"),
+                None => "say \u{201c}monitor\u{201d} and an address".to_string(),
+            };
+            return Some(format!(
+                "that runs inside the coding agent and ends when the agent does; for a check \
+                 that goes on, {how}"
+            ));
+        }
+    }
+    Some(match address {
+        Some(name) => format!(
+            "nothing checks this in the background yet; say \u{201c}monitor {name}\u{201d} and I \
+             really will"
+        ),
+        None => "nothing runs in the background, so I'm not checking this by myself; ask me \
+                 again, or ask for a reminder"
+            .to_string(),
+    })
 }
 
 /// Facts the user asked to keep, or the reply promised to, that the brain

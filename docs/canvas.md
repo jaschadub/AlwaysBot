@@ -1,12 +1,12 @@
 # The canvas
 
 The canvas is a desk for answers worth keeping. A table, a plan or a list
-lands on it as a **sheet** you can work with: tick things off, sort a table,
+lands on it as a **card** you can work with: tick things off, sort a table,
 type a note, move it aside, come back to it tomorrow. Your bot stays where it
-is on the screen, and you talk with it there or out loud. The box at the
-bottom of the canvas is only for adding sheets.
+is on the screen, and you talk with it there, out loud, or by typing anywhere
+on the canvas. A card is also called a sheet; both words work.
 
-![The canvas with a comparison, this computer's load and today's calendar](images/canvas.png)
+![The canvas with five cards, and a line typed on it that makes another](images/canvas.png)
 
 It is off until you open it: choose **Canvas** in the tray menu, say "open
 the canvas", type `/canvas`, or run `alwaysbot-desktop --canvas` (good for a
@@ -43,13 +43,21 @@ in Settings, under **Look**; see
 | "make me a card with …", "bitcoin price", "currency converter", "log my water", "kanban board" | [Your own item](canvas-items.md): you describe it, and shape it until it is right |
 | "a note called Gifts", "a checklist for the trip" | An empty note or list to fill in |
 
-Type these in the box at the bottom of the canvas, or pick one with **▾**
-beside it. There you can leave out "on the canvas" for all but the first. By
-voice and in the bot's chat, only a message that names the canvas counts, or
-one that asks for a chart or an item, or is about your
-[boards](#boards), while the canvas is open.
-Anything else you type in the box is a message for the bot: its chat opens
-with your words in it, and nothing is sent until you send it.
+**Type anywhere on the canvas**, or click an empty spot first. A line opens
+there and says, while you type, what Enter will do: "Makes a card. From
+Kraken. No brain is asked." The card lands where you typed. Anything the
+canvas does not do itself goes straight to the bot, which answers where it
+stands; the line says so first, and whether your words leave this computer.
+
+While the canvas is open, the bot's chat and your voice understand the same
+requests: "show eth price" makes the card there too. In the chat, a bare word
+or a question stays a question: "bitcoin" or "how is the weather?" is
+answered, not put on a card. While the canvas is closed, name it: "show my
+day on the canvas".
+
+**+** at the bottom left shows pictures of the cards there are, with your own
+[items](canvas-items.md) and your tools. The pictures hold made-up contents.
+Type to find one; Enter takes the first.
 
 Any brain works. It writes Markdown as always, and AlwaysBot turns tables,
 `- [ ]` lines, "Name: 42%" lines and values over time into parts you can
@@ -61,7 +69,7 @@ up to 100% shows what is missing as "Not listed".
 ## Live sheets
 
 Some sheets keep themselves up to date. AlwaysBot fetches them itself, on a
-timer, and no brain is asked. **▾** in the box lists them.
+timer, and no brain is asked. **+** shows them.
 
 | Sheet | From | Refreshed every |
 |---|---|---|
@@ -79,7 +87,7 @@ timer, and no brain is asked. **▾** in the box lists them.
 | Agents | Claude Code, Codex, Antigravity and Symbiont on this computer | 10 seconds |
 
 They are refreshed only while the canvas is open and the sheet is not rolled
-up. ↻ does it now. The foot of a sheet says where it is from and when it was
+up; small cards are refreshed too. ↻ does it now. The foot of a sheet says where it is from and when it was
 read; if a refresh fails, the last answer stays and the sheet says so.
 
 - **Weather** without a place uses the one in your settings. The card has the
@@ -183,6 +191,12 @@ colored edge and say so in words. **Problems** shows only those, the box
 above finds words, and a click on a long event opens it. The same line many
 times in a row is one event with a count.
 
+Right-click an event for **Copy** and **Ask about this**; both also stand under
+an event you click open. On the keyboard, **Tab** goes from event to event,
+**Ctrl+C** copies the one in focus and **Shift+F10** opens the menu. "Ask about
+this" opens the bot's chat with that one event above the message box, and says
+where it goes. Nothing is sent until you write your question and send it.
+
 "This computer's log" reads the system journal (Linux with systemd). "Show
 ~/build.log" reads the end of any log file you can read. "What you did" shows
 the bot's own [activity log](activity.md) the same way, and `alwaysbot canvas
@@ -235,33 +249,72 @@ The sheet only watches. Answer an agent where it runs: it cannot be told
 anything, approved or stopped from here. Sessions on other computers and
 in the cloud are not listed.
 
-## Working with sheets
+## Working with cards
 
-- Drag a sheet by its bar, resize it at the corner, and pin it to keep it in
+- Click a card to select it. Its buttons show while the pointer is on it or it
+  is selected, and what you type next is [about it](#change-a-card-in-your-own-words).
+- Drag it by its bar, resize it at the corner, and pin it to keep it in
   front. With the keyboard, move to its title and use the arrow keys, with
-  Shift to resize.
-- When a new sheet finds no free spot, the others move together to make
+  Shift to resize, or Enter to change it.
+- When a new card finds no free spot, the others move together to make
   room, around the ones you have moved or pinned.
-- **Tidy** lays the open sheets side by side, around the pinned ones.
-- In a smaller window the sheets move closer together, and when there are too
-  many for it they stand in rows that scroll. They go back to their own places
-  when it grows again.
-- Roll a sheet up and it waits as a small scroll at the edge.
-- "Bring back the last sheet" undoes closing one.
-- **Ask about this** opens the bot's chat. The sheet, with your ticks and
+- "Tidy up", or **Tidy** under **⋯**, lays the cards side by side, around the
+  pinned ones.
+- "Roll this up" makes a card wait as a small scroll at the edge.
+- "Bring back the last card", or the same under **⋯**, undoes closing one.
+- **Ask about this** opens the bot's chat. The card, with your ticks and
   notes, goes along with the next message you send there.
 - **Copy** and **Save** (as a note) take your changes with them.
-- A board holds 12 sheets. In a narrow window they stack.
+- A board holds 12 cards. In a narrow window they stack.
+
+### Small cards
+
+When there is no room for every card in full, the ones you have not used for
+the longest turn small. A small card shows the one thing to know, such as the
+price, the next appointment or which server is down, or the one button to
+press. No button is cut off, and what matters stays in sight at any size: a
+question that waits for you, "left this computer", "private" and "not
+refreshed".
+
+Click a small card to open it; the cards above and below it make room. **–**
+on a card, or "make it small", does the opposite, and **Show all small** is
+under **⋯**. Cards that turned small by themselves open again when there is
+room.
+
+### Change a card in your own words
+
+Select a card and type, or press **✎** on it. Suggestions stand beside it.
+Or name the card, in the chat, out loud or on the canvas:
+
+| Say or type | What happens |
+|---|---|
+| "bigger", "wider", "small", "to the left", "pin it" | Its size and place |
+| "make the timer card blue", "calmer colors", "bigger text" | [Its look](#changing-how-it-looks) |
+| "show the bitcoin card in euros", "add solana", "as a table" | [What an item shows](canvas-items.md#shape-it) |
+| "close the weather card" | It goes, and can be brought back |
+| "make all cards small", "tidy up" | All of them |
+
+With no card named or selected, "make it bigger" is about the one you used
+last. In the chat and out loud, say "card" with its name, so that "close the
+garage" is never about the canvas.
+
+### Since you were here
+
+Open the canvas after some hours and a line in the top bar says what changed:
+"Since yesterday, 18:20: Bitcoin fell 3%." The cards it is about have a dot
+until you look at them. The canvas compares this on your computer, and of
+your calendar, lists and other private things it says only that something
+changed.
 
 ## Boards
 
 One canvas can hold several boards, such as one for work and one at home.
-There is one to begin with. **+** in the top bar adds another, and from then
+There is one to begin with. **⋯ › New board** adds another, and from then
 on their names stand there.
 
 | Do this | Or say or type |
 |---|---|
-| Press **+** and give it a name | "new board Work" |
+| Press **⋯**, then **New board**, and give it a name | "new board Work" |
 | Click a name, or press Ctrl and its number | "switch to work", "next board" |
 | Drag a sheet by its bar onto a name | "move this to personal", "move the weather to work" |
 | Click the open board's name to rename or remove it | "rename this board to Home", "remove the work board" |
@@ -285,8 +338,8 @@ on their names stand there.
 Say what you want: "darker, with bigger text", "make it cozy", "terminal
 style", "make this sheet green". The canvas shows it at once and asks. **Keep
 it**, or it changes back by itself after 30 seconds. "Undo" goes back
-further, and "reset the look" starts over. **Look** has the same choices as
-buttons.
+further, and "reset the look" starts over. **Look** under **⋯** has the same
+choices as buttons.
 
 Warnings, permission questions and the microphone's state cannot be hidden
 or restyled away, whoever asks.
@@ -317,11 +370,17 @@ examples in `crates/alwaysbot-core/src/canvas/fixtures/`.
 
 - Sheets are saved in `canvas.json` in AlwaysBot's folder, readable only by
   you, and are part of a [backup](backup.md).
+- To say what is new, `canvas-seen.json` keeps when you last looked and, of
+  public things such as prices, the numbers you saw. Of anything else it keeps
+  a fingerprint that shows only whether it changed, and of a private
+  conversation nothing. "Forget" removes it; it is not in a backup.
 - **Your calendar, reminders, watches and the activity log never go to a
   brain.** Those sheets are read on this computer, have no "Ask about this",
   and what they show is not saved in the file.
 - **Logs, your agents and what your tools answer stay on this computer too**, by the same
-  rules. Of any live sheet, only what to fetch is saved, never the contents.
+  rules. The one exception is a single log event you pick yourself with "Ask
+  about this" and then send; the rest of the log stays here. Of any live
+  sheet, only what to fetch is saved, never the contents.
 - A weather sheet sends the place to Open-Meteo. For a place in the United
   States or Canada it also sends the coordinates, rounded to about 100 m, to
   that country's weather service (`api.weather.gov` or `api.weather.gc.ca`)

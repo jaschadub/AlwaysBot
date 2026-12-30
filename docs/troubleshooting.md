@@ -110,6 +110,13 @@ What the lines usually point to:
   means Symbiont would send text for its search to OpenAI; run
   `alwaysbot symbiont init` again, which points it at your local server
   (`doctor` flags this).
+- **"409 Conflict: The original outcome requires reconciliation"**, or in
+  newer versions "the weather tool did not work": a tool call failed.
+  Symbiont ends the whole request then, because it cannot rule out that the
+  call did something, and never runs that request again. The next thing you
+  ask is a new request and is not held up. AlwaysBot asks once more by
+  itself when every tool it used only looks things up; after a tool that
+  changes something it tells you to check first.
 - **401 or 403 from Symbiont**: the tokens differ. Leave them to the
   project's `.env`, and `unset ALWAYSBOT_SYMBIONT_TOKEN
   ALWAYSBOT_SYMBIONT_API_TOKEN SYMBIONT_API_TOKEN` in shells where you

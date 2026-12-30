@@ -739,7 +739,13 @@ Check current model listings before changing the default; they move fast.
   `alwaysbot-core/src/canvas/` (pure, tested): `surface.rs` the closed
   format, `compose.rs` Markdown to parts, `ask.rs` what the user's words
   mean, `look.rs` looks and trying them, `layout.rs` places, `board.rs` the
-  sheets and their file, `facts.rs` sheets about this computer. The
+  sheets and their file, `facts.rs` sheets about this computer,
+  `arrange.rs` and `named.rs` changes in the user's own words ("make the
+  timer card bigger"), `means.rs` what Enter would do, said before it is
+  pressed, `glance.rs` a card's small form, `since.rs` what changed since
+  the user last looked (`canvas-seen.json`, fingerprints only for anything
+  private). Typed on the canvas, in the chat or spoken, words are read by
+  the same code; what the canvas does not do goes to the bot at once. The
   desktop's `canvas.rs` holds the window and `ui/canvas*.js` only draws. A
   new kind of part needs its `Slot` in `surface.rs`, a builder in
   `canvas-parts.js`, and its way back to Markdown in `compose.rs`.
@@ -851,7 +857,7 @@ Check current model listings before changing the default; they move fast.
   `Command::Cancel` while the bot is busy (dizzy otherwise). Putting the pet
   away (`roam::Parked`, `Pet::flick`/`tuck`) sends `Command::Dnd(true)`,
   and pulling it out `Dnd(false)` unless do-not-disturb was already on; a
-  poke is `Command::Poke` (newest envelope, else `touch::poke_note`).
+  poke is `Command::Poke` (newest envelope, else nothing: the chat it opens shows the state).
   Pointer input is untested on Wayland.
 - Characters: the pet's body comes from a character pack
   (`alwaysbot-core/src/character.rs` reads and checks it; `ui/character.js`

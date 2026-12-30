@@ -602,18 +602,7 @@
   font-size: 0.85em;
 }
 
-/* An item's own panel, and what it waits for. */
-.sheet .shape {
-  /* On a short sheet it scrolls, so that every button can be reached. */
-  flex: 0 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--rule);
-  background: var(--well);
-  container-type: inline-size;
-}
+/* The choices beside an item, and what it waits for. */
 .shape .choices {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
@@ -698,11 +687,4 @@
 .sheet :is(.shape, .verdict, .ranges, .converter, .sites, .tally, .button, .finder, .kanban) :is(button, select):focus-visible {
   outline: 2px solid var(--my-accent, var(--accent));
   outline-offset: 1px;
-}
-#menu .group {
-  margin: 6px 0 2px;
-  padding: 6px 10px 0;
-  border-top: 1px solid var(--edge);
-  color: var(--faint);
-  font-size: 0.85em;
 }

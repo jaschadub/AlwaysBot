@@ -119,6 +119,7 @@ update_check_now
 update_download
 canvas_now
 canvas_do
+canvas_means
 canvas_say
 canvas_to_chat
 canvas_ask
@@ -130,5 +131,4 @@ canvas_close
 canvas_pin
 canvas_resize
 canvas_tile
-canvas_shape
 canvas_export

@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::net::IpAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -194,6 +194,7 @@ async fn looked_after(checks: &[Check]) -> Value {
             let (state, detail) = match check.looks() {
                 Some(Looks::Site) => site(&check.what).await,
                 Some(Looks::Port) => port(&check.what).await,
+                Some(Looks::Ping) => ping(&check.what["ping:".len()..]).await,
                 Some(Looks::File) => changed(&expand_home(&check.what), check.hours),
                 None => ("unknown", "not something I can check".to_string()),
             };
@@ -232,6 +233,87 @@ async fn site(url: &str) -> (&'static str, String) {
         }
         Err(e) => ("down", brief::weather_why(&e)),
     }
+}
+
+/// Whether a device answers, by the system's own `ping`. One that is told
+/// not to answer those still opens or refuses a port.
+async fn ping(host: &str) -> (&'static str, String) {
+    let program = alwaysbot_core::program::find("ping").or_else(|| {
+        let usual = ["/bin/ping", "/sbin/ping", "/usr/bin/ping"].map(PathBuf::from);
+        usual.into_iter().find(|path| path.is_file())
+    });
+    if let Some(program) = program {
+        // Two tries: the first can get lost while a device wakes up.
+        let options: &[&str] = if cfg!(windows) {
+            &["-n", "2", "-w", "2000"]
+        } else if cfg!(target_os = "macos") {
+            &["-c", "2", "-W", "2000"]
+        } else {
+            &["-c", "2", "-W", "2"]
+        };
+        let mut command = tokio::process::Command::new(program);
+        command
+            .args(options)
+            .arg(host)
+            .env("LC_ALL", "C")
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        command.creation_flags(0x0800_0000); // no console window
+        let limit = Duration::from_secs(CHECK_SECONDS);
+        if let Ok(Ok(output)) = tokio::time::timeout(limit, command.output()).await {
+            let said = String::from_utf8_lossy(&output.stdout);
+            let lower = said.to_lowercase();
+            // The network itself says that nothing is there.
+            if !lower.contains("ttl=") && lower.contains("unreachable") {
+                return ("down", "it cannot be reached".to_string());
+            }
+            // Windows calls "destination unreachable" a success; only a real
+            // answer has a time to live.
+            if output.status.success() && lower.contains("ttl=") {
+                return (
+                    "up",
+                    round_trip(&said).unwrap_or_else(|| "it answers".to_string()),
+                );
+            }
+        }
+    }
+    let mut tries = tokio::task::JoinSet::new();
+    for port in [443, 80, 22, 53] {
+        let host = host.to_string();
+        tries.spawn(async move {
+            let connect = tokio::net::TcpStream::connect((host.as_str(), port));
+            let done = tokio::time::timeout(Duration::from_secs(3), connect).await;
+            match done {
+                Ok(Ok(_)) => true,
+                Ok(Err(e)) => e.kind() == std::io::ErrorKind::ConnectionRefused,
+                Err(_) => false,
+            }
+        });
+    }
+    while let Some(found) = tries.join_next().await {
+        if found.unwrap_or(false) {
+            return ("up", "it is there, but does not answer a ping".to_string());
+        }
+    }
+    ("down", "it does not answer".to_string())
+}
+
+/// "0.42 ms" of what `ping` printed.
+fn round_trip(said: &str) -> Option<String> {
+    let end = said.find("ms")?;
+    let before = said[..end].trim_end();
+    let at = before.rfind(['=', '<'])?;
+    let number: f64 = before[at + 1..].trim().parse().ok()?;
+    let sign = if before[at..].starts_with('<') {
+        "<"
+    } else {
+        ""
+    };
+    Some(match number {
+        n if n >= 10.0 => format!("{sign}{n:.0} ms"),
+        n => format!("{sign}{n} ms"),
+    })
 }
 
 async fn port(what: &str) -> (&'static str, String) {
@@ -1096,5 +1178,27 @@ mod skill_tests {
         // Words it is about open it at once.
         assert!(is_about("my newest vinyls", "Looks up the user's vinyl"));
         assert!(!is_about("make a card with prices", "What a card costs"));
+    }
+
+    #[tokio::test]
+    async fn a_device_that_answers_is_up_and_one_that_cannot_be_is_down() {
+        assert_eq!(ping("127.0.0.1").await.0, "up");
+        // Kept for documentation: no device has it.
+        assert_eq!(ping("name.invalid").await.0, "down");
+    }
+
+    #[test]
+    fn how_long_a_ping_took_is_read_on_every_system() {
+        for (said, took) in [
+            (
+                "64 bytes from 192.0.2.1: icmp_seq=1 ttl=64 time=0.42 ms",
+                "0.42 ms",
+            ),
+            ("Reply from 192.0.2.1: bytes=32 time=12ms TTL=64", "12 ms"),
+            ("Antwort: Bytes=32 Zeit<1ms TTL=128", "<1 ms"),
+        ] {
+            assert_eq!(round_trip(said).as_deref(), Some(took), "{said}");
+        }
+        assert_eq!(round_trip("no answer"), None);
     }
 }

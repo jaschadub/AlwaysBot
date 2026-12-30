@@ -17,6 +17,7 @@
   const desk = $("desk");
   const strip = $("strip");
   const words = $("words");
+  const { draw: drawGlance, tile, STARTERS, offered } = window.AlwaysBotGlance;
 
   const NARROW = 720;
   const WIDTH = 344;
@@ -29,6 +30,9 @@
   let view = null;
   let desktop = "dark";
   const drawn = new Map(); // id -> the sheet's nodes
+  let picked = null; // the selected card, which words typed are about
+  let typing = null; // the line that is open: { x, y, about, more }
+  let spot = null; // where the next new card is wanted
 
   const act = (deed) =>
     invoke("canvas_do", { deed }).catch((error) => say(String(error), "trouble"));
@@ -118,6 +122,7 @@
     // Without an accent of its own it has the page's, in its own theme.
     const base = whole || mode ? (whole ? null : view.look.palette) ?? usual : null;
     const tints = (look.palette ?? base)?.[mode ?? theme];
+    put("tinted", !whole && look.palette ? "" : null);
     for (const name of NAMES) {
       const variable = `--my-${name.replace("_", "-")}`;
       if (tints) node.style.setProperty(variable, tints[name]);
@@ -167,10 +172,10 @@
       tab.type = "button";
       tab.dataset.board = name;
       if (open) tab.setAttribute("aria-current", "true");
-      const count = sheets === 1 ? "1 sheet" : `${sheets} sheets`;
+      const count = sheets === 1 ? "1 card" : `${sheets} cards`;
       tab.title = open
         ? `${name}, ${count}. Click to rename or remove it`
-        : `Open ${name}, ${count}. Drop a sheet here to move it`;
+        : `Open ${name}, ${count}. Drop a card here to move it`;
       tab.addEventListener("click", () => {
         if (!open) {
           showBoard(null);
@@ -179,12 +184,7 @@
       });
       return tab;
     });
-    const add = el("button", "add-board", "+");
-    add.type = "button";
-    add.title = "Add a board, such as one for work";
-    add.setAttribute("aria-label", "Add a board");
-    add.addEventListener("click", () => showBoard(naming === "" ? null : "", add));
-    tabs.replaceChildren(...all, add);
+    tabs.replaceChildren(...all);
     // The one that was open may be gone.
     if (naming && !view.boards.some(({ name }) => name === naming)) showBoard(null);
     if (focused) {
@@ -231,7 +231,7 @@
     const { sheets } = view.boards.find((board) => board.name === name) ?? { sheets: 0 };
     if (sheets && !sure) {
       sure = true;
-      $("board-remove").textContent = `Remove with ${sheets === 1 ? "its sheet" : `its ${sheets} sheets`}?`;
+      $("board-remove").textContent = `Remove with ${sheets === 1 ? "its card" : `its ${sheets} cards`}?`;
       placeBoard(boardForm.offsetLeft);
       return;
     }
@@ -242,7 +242,7 @@
     }
   });
   document.addEventListener("pointerdown", (event) => {
-    if (naming !== null && !event.target.closest("#board, #boards")) showBoard(null);
+    if (naming !== null && !event.target.closest("#board, #boards, #tools")) showBoard(null);
   });
 
   // The tab of another board under the pointer, for a sheet dragged there.
@@ -290,7 +290,7 @@
 
   // A new sheet asks for a place; one nobody resized yet follows its text.
   function settle(sheet, nodes) {
-    if (narrow() || sheet.rolled) return;
+    if (narrow() || sheet.rolled || (sheet.small && sheet.place)) return;
     const most = room().h - 36;
     if (!sheet.place) {
       if (nodes.asked) return;
@@ -305,7 +305,12 @@
       const coming = sheet.busy || sheet.waiting ? 300 : 0;
       // So does an item that first asks whether it may read its source.
       const h = coming || Math.max(natural(nodes, wide), sheet.item?.asks ? 300 : 0);
-      act({ do: "settle", id: sheet.id, w: wide, h: Math.min(Math.max(h, MIN.h), most) });
+      // One the user just asked for comes where they typed.
+      // Placed again once its contents are there, it stays about there.
+      const wished = spot && Date.now() - spot.when < 60_000 ? [spot.x, spot.y] : null;
+      const at = nodes.place ? [nodes.place.x, nodes.place.y] : wished;
+      if (!nodes.place) spot = null;
+      act({ do: "settle", id: sheet.id, w: wide, h: Math.min(Math.max(h, MIN.h), most), at });
       return;
     }
     const { place } = sheet;
@@ -315,6 +320,12 @@
     if (Math.abs(view.room.w - room().w) > 1 || Math.abs(view.room.h - room().h) > 1) return;
     if (sheet.sized || sheet.pinned || nodes.dragging) return;
     if (sheet.busy || sheet.waiting || sheet.item?.asks) return;
+    // What all of it needs, so that others can make room for it.
+    const whole = Math.max(natural(nodes, place.w), MIN.h);
+    if (Math.abs(whole - (nodes.whole ?? sheet.full?.[1] ?? 0)) >= 3) {
+      nodes.whole = whole;
+      act({ do: "measured", id: sheet.id, w: place.w, h: whole });
+    }
     // It grows down, then up, but not over a sheet it did not cover before.
     const beside = view.sheets
       .filter((s) => s.id !== sheet.id && !s.rolled && s.place)
@@ -328,7 +339,7 @@
     // Moved by the user, it grows down only, from where they put it.
     const high = sheet.moved ? place.y : Math.min(Math.max(18, ...over), place.y);
     const free = Math.max(low - high, sheet.moved ? place.h : 0);
-    const h = Math.min(Math.max(Math.min(natural(nodes, place.w), free), MIN.h), most);
+    const h = Math.min(Math.max(Math.min(whole, free), MIN.h), most);
     if (Math.abs(h - place.h) < 3) return;
     const y = sheet.moved ? place.y : Math.max(Math.min(place.y, low - h), 0);
     const next = { ...place, h, y };
@@ -368,17 +379,16 @@
     const pin = button("📌", "Keep in front and in place", () =>
       act({ do: "pin", id, on: !current(id)?.pinned }),
     );
-    const roll = button("▁", "Roll it up", () => act({ do: "roll", id }));
+    const fold = button("–", "Show it small", () => act({ do: "small", id, on: true }));
     const close = button("✕", "Close (it can be brought back)", () => act({ do: "close", id }));
-    const shaping = button("✎", "Change this item", () => {
-      nodes.shaping = !nodes.shaping;
-      drawShape(current(id), nodes);
-      settle(current(id), nodes);
-      if (nodes.shaping) nodes.shape.querySelector("input")?.focus();
-    });
-    bar.append(title, shaping, pin, roll, close);
-    const shape = el("section", "shape");
-    shape.setAttribute("aria-label", "Change this item");
+    const shaping = button("✎", "Change this card", () => typeAt(null, { about: id, more: true }));
+    const does0 = el("span", "tools");
+    does0.append(shaping, pin, fold, close);
+    const dot = el("span", "dot");
+    dot.hidden = true;
+    bar.append(dot, title, does0);
+    const glance = el("div", "glance");
+    const flags = el("p", "flags");
     const verdict = el("div", "verdict");
 
     const page = el("div", "page");
@@ -386,7 +396,7 @@
     page.append(body);
     const foot = el("footer");
     const origin = el("span", "origin");
-    const asking = button("Ask about this", "Ask the bot about this sheet", () => toChat(id));
+    const asking = button("Ask about this", "Ask the bot about this card", () => toChat(id));
     const again = button("↻", "Read it again", () => act({ do: "refresh", id }));
     const open = button("Page ↗", "Open the page this came from in your browser", () =>
       invoke("canvas_page", { id }).catch((error) => say(String(error), "trouble")),
@@ -418,10 +428,10 @@
     const grip = el("div", "grip");
     grip.title = "Drag to resize";
     grip.setAttribute("aria-hidden", "true");
-    node.append(bar, shape, page, verdict, foot, grip);
+    node.append(bar, glance, page, verdict, flags, foot, grip);
 
     const nodes = {
-      node, page, shape, shaping: false, pencil: shaping, verdict, handle, pin, origin, asking, again, open, copy, save, keep,
+      node, page, glance, flags, dot, fold, verdict, handle, pin, origin, asking, again, open, copy, save, keep,
       body: makeBody(body, {
         tick: (part, key, done) => act({ do: "tick", id, part, key, done }),
         add: (part, label) => act({ do: "add", id, part, label }),
@@ -430,6 +440,14 @@
         pick: (part, key) => act({ do: "pick", id, part, key }),
         ask: (text) => toChat(id, text),
         copy: (text) => invoke("copy_text", { text }),
+        copyEvent: (text) =>
+          invoke("copy_text", { text }).then(
+            () => say("Copied.", "note"),
+            (error) => say(String(error), "trouble"),
+          ),
+        mayAskEvent: () => Boolean(current(id)?.can_ask_event),
+        askEvent: (event) => toChat(id, "", event),
+        menu: showEventMenu,
         // True once it is saved, so that a box can be emptied.
         touch: (at, touch) =>
           invoke("canvas_do", { deed: { do: "entry", id, at, touch } }).then(
@@ -469,15 +487,44 @@
         link: askLink,
       }),
     };
-    node.addEventListener("pointerdown", () => {
-      if (view.front !== id) act({ do: "raise", id });
+    node.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      const small = current(id)?.small;
+      if (view.front !== id && !small) act({ do: "raise", id });
+      if (current(id)?.news) act({ do: "seen", id });
+      pickOut(id);
     }, true);
+    // A small one opens with a click that is not on its button.
+    let from = null;
+    node.addEventListener("pointerdown", (event) => (from = [event.clientX, event.clientY]), true);
+    node.addEventListener("click", (event) => {
+      if (!current(id)?.small || event.target.closest(".tools, .press, .verdict")) return;
+      const still = !from || Math.hypot(event.clientX - from[0], event.clientY - from[1]) < 6;
+      if (still) act({ do: "small", id, on: false });
+    });
+    // Looked at for a moment, what is new on it is no longer new.
+    let looking = null;
+    node.addEventListener("pointerenter", () => {
+      if (current(id)?.news) looking = setTimeout(() => act({ do: "seen", id }), 1500);
+    });
+    node.addEventListener("pointerleave", () => clearTimeout(looking));
+    // Some parts draw themselves only once they are in sight.
+    let height = 0;
+    new ResizeObserver(() => {
+      if (Math.abs(body.offsetHeight - height) < 3) return;
+      height = body.offsetHeight;
+      requestAnimationFrame(() => {
+        const sheet = current(id);
+        if (sheet?.place && !sheet.small) settle(sheet, nodes);
+      });
+    }).observe(body);
     drag(nodes, bar, (place, dx, dy) => ({ ...place, x: place.x + dx, y: place.y + dy }), id, true);
     drag(nodes, grip, (place, dx, dy) => ({
       ...place,
       w: Math.max(place.w + dx, MIN.w),
       h: Math.max(place.h + dy, MIN.h),
     }), id);
+    handle.addEventListener("focus", () => pickOut(id));
     handle.addEventListener("keydown", (event) => {
       const [dx, dy] = {
         ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20],
@@ -569,6 +616,14 @@
     node.hidden = sheet.rolled;
     node.classList.toggle("busy", sheet.busy);
     node.classList.toggle("pinned", sheet.pinned);
+    node.classList.toggle("small", Boolean(sheet.small));
+    node.classList.toggle("picked", picked === sheet.id);
+    nodes.fold.hidden = Boolean(sheet.small);
+    nodes.dot.hidden = !sheet.news;
+    nodes.dot.title = sheet.news ? `New since you were here: ${sheet.news}` : "";
+    nodes.dot.setAttribute("role", "img");
+    nodes.dot.setAttribute("aria-label", nodes.dot.title);
+    drawSmall(sheet, nodes);
     node.classList.toggle("front", view.front === sheet.id);
     node.style.zIndex = (sheet.pinned ? 100000 : 0) + sheet.z;
     if (nodes.handle.textContent !== sheet.title) nodes.handle.textContent = sheet.title;
@@ -583,6 +638,8 @@
       nodes.origin.append(stale);
     }
     if (sheet.private) nodes.origin.append(el("strong", "private", "private, not saved"));
+    // On a small one they stand alone: they are in sight at any size.
+    nodes.flags.replaceChildren(...[...nodes.origin.querySelectorAll("strong")].map((flag) => flag.cloneNode(true)));
     nodes.asking.hidden = !sheet.can_ask;
     nodes.again.hidden = !["computer", "live", "item"].includes(sheet.origin.from) || Boolean(sheet.item?.asks) ||
       ["sample", "nothing"].includes(sheet.origin.item?.source.from);
@@ -600,7 +657,7 @@
     const { page } = nodes;
     const atEnd = page.scrollTop + page.clientHeight > page.scrollHeight - 40;
     nodes.body.update(sheet);
-    drawShape(sheet, nodes);
+    drawVerdict(sheet, nodes);
     if (sheet.busy && atEnd) page.scrollTop = page.scrollHeight;
     // Whole now, it is read from its beginning.
     if (nodes.coming && !sheet.busy && atEnd) page.scrollTop = 0;
@@ -611,7 +668,33 @@
     settle(sheet, nodes);
   }
 
-  // ───────────── an item's own panel ─────────────
+  // Its small form. One that waits for a yes shows the question instead.
+  function drawSmall(sheet, nodes) {
+    const key = sheet.small ? JSON.stringify([sheet.glance, sheet.item?.asks, sheet.busy, sheet.waiting]) : "";
+    if (nodes.glanceKey === key) return;
+    nodes.glanceKey = key;
+    nodes.glance.replaceChildren();
+    if (!sheet.small || sheet.item?.asks) return;
+    const { big, small, press: has } = sheet.glance;
+    if (!big && !small && !has) {
+      if (sheet.waiting || sheet.busy) nodes.glance.append(el("p", "less", "One moment…"));
+      return;
+    }
+    const { id } = sheet;
+    const press = {
+      tap: ({ at, tap }) => ({ do: "entry", id, at, touch: { what: "tap", tap } }),
+      run: ({ at }) => ({ do: "run", id, at }),
+      press: ({ key: to }) => ({ do: "press", id, key: to, value: null }),
+      music: ({ button }) => ({ do: "music", id, button }),
+    };
+    drawGlance(nodes.glance, sheet.glance, (what, button) => {
+      button.disabled = true;
+      act(press[what.do](what)).finally(() => setTimeout(() => (button.disabled = false), 600));
+      if (what.do === "run") say("I ask you in my chat first.", "note");
+    });
+  }
+
+  // ───────────── changing a card ─────────────
 
   const KINDS = {
     pictures: "Wall of pictures", cards: "Cards", table: "Table", bars: "Bars", pie: "Pie",
@@ -633,7 +716,7 @@
   // What an item waits for: a yes to what it reads, or to a change.
   function drawVerdict(sheet, nodes) {
     const { item, id } = sheet;
-    const key = JSON.stringify([item?.asks, item?.changed, sheet.busy]);
+    const key = JSON.stringify([item?.asks, item?.changed, sheet.busy, sheet.small]);
     if (nodes.verdictKey === key) return;
     nodes.verdictKey = key;
     const { verdict } = nodes;
@@ -645,8 +728,12 @@
       const [question, detail] = item.asks;
       verdict.append(el("p", "", question));
       if (detail) verdict.append(el("p", "detail", detail));
+      // Nobody agrees to something that is not all in sight.
+      const long = detail && detail.length > 40;
       verdict.append(
-        press("Allow", () => act({ do: "allow", id }), "main"),
+        sheet.small && long
+          ? press("Read and answer", () => act({ do: "small", id, on: false }), "main")
+          : press("Allow", () => act({ do: "allow", id }), "main"),
         press("Not now", () => act({ do: "close", id })),
       );
     } else if (sheet.busy) {
@@ -661,52 +748,28 @@
     verdict.hidden = !verdict.children.length;
   }
 
-  function drawShape(sheet, nodes) {
-    if (!sheet) return;
-    drawVerdict(sheet, nodes);
-    const { item, id } = sheet;
-    const { shape, pencil } = nodes;
-    pencil.hidden = !item || Boolean(item.asks);
-    const on = nodes.shaping && !pencil.hidden;
-    pencil.setAttribute("aria-expanded", on);
+  // The choices of an item, under the line that stands beside it.
+  let shapeKey = "";
+  function drawShape() {
+    const shape = $("shape");
+    const sheet = typing?.more ? current(typing.about) : null;
+    const item = sheet?.item;
+    const on = Boolean(item) && !item.asks;
     shape.hidden = !on;
-    const recipe = { sort: "", show: 0, ...sheet.origin.item };
+    const recipe = { sort: "", show: 0, ...sheet?.origin.item };
     const sorted = recipe.order || recipe.sort;
-    const key = on ? JSON.stringify([item, sorted, recipe.show, recipe.tabs, recipe.search, sheet.busy]) : "";
-    if (nodes.shapeKey === key) return;
-    nodes.shapeKey = key;
+    const key = on ? JSON.stringify([sheet.id, item, sorted, recipe.show, recipe.tabs, recipe.search]) : "";
+    if (shapeKey === key) return;
+    shapeKey = key;
     if (!on) {
       shape.replaceChildren();
       return;
     }
+    const { id } = sheet;
     const pick = (set, to) => act({ do: "shape", id, pick: { set, to } });
-    // Built again with every change, it keeps what is typed and the focus.
-    const typed = shape.querySelector("input")?.value ?? "";
+    // Built again with every change, it keeps the focus.
     const focus = shape.contains(document.activeElement) ? document.activeElement.dataset.set : null;
-    const form = el("form");
-    const input = el("input");
-    input.type = "text";
-    input.value = typed;
-    input.maxLength = 500;
-    input.dataset.set = "words";
-    input.placeholder = "Say what to change, like “sort by value”";
-    input.setAttribute("aria-label", "What to change");
-    const go = el("button", "main", "Change");
-    go.disabled = sheet.busy;
-    form.append(input, go);
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const text = input.value.trim();
-      if (!text) return;
-      try {
-        await invoke("canvas_shape", { id, text });
-        const box = nodes.shape.querySelector("input");
-        if (box) box.value = "";
-      } catch (error) {
-        say(String(error), "trouble");
-      }
-    });
-    const rows = [form];
+    const rows = [];
     const row = (label, ...what) => {
       const line = el("div", "row");
       line.append(el("span", "", label), ...what);
@@ -801,8 +864,8 @@
     }
     rows.push(last);
     const choices = el("div", "choices");
-    choices.append(...rows.slice(1));
-    shape.replaceChildren(form, choices);
+    choices.append(...rows);
+    shape.replaceChildren(choices);
     if (focus) shape.querySelector(`[data-set="${focus}"]`)?.focus();
   }
 
@@ -829,7 +892,14 @@
     } else if (!latest || latest.rolled || latest.place) fresh = null;
     showStop();
     dress();
+    if (picked && !current(picked)) picked = null;
     $("empty").hidden = view.sheets.length > 0;
+    $("since").hidden = !view.since;
+    $("since").textContent = view.since ?? "";
+    $("since").title = view.since ?? "";
+    $("back").hidden = !view.closed;
+    $("back").textContent = view.closed_board ? "Bring back the last removed board" : "Bring back the last closed card";
+    drawTyping();
     document.body.classList.toggle("private", view.private);
     strip.replaceChildren(
       ...view.sheets
@@ -856,6 +926,7 @@
     if (at < 0) return;
     view.sheets[at] = sheet;
     drawSheet(sheet);
+    drawTyping();
     wear(drawn.get(sheet.id).node, sheet.look, root.dataset.mode);
   });
 
@@ -963,98 +1034,370 @@
   }
   function showLook(on) {
     $("look").hidden = !on;
-    $("look-open").setAttribute("aria-expanded", on);
     if (on) drawLook();
   }
-  $("look-open").addEventListener("click", () => showLook($("look").hidden));
+  $("look-open").addEventListener("click", () => {
+    showTools(false);
+    showLook(true);
+    $("look").querySelector("button")?.focus();
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!$("look").hidden && !event.target.closest("#look, #trial")) showLook(false);
+  });
 
-  // ───────────── the box for adding a sheet ─────────────
+  // ───────────── the menu in the bar ─────────────
 
-  const PUT = [
-    ["My day", { do: "show", topics: ["day"] }],
-    ["This computer", { do: "show", topics: ["computer"] }],
-    ["Reminders", { do: "show", topics: ["reminders"] }],
-    ["Watches", { do: "show", topics: ["watches"] }],
-    ["What you did", { do: "show", topics: ["activity"] }],
-    ["A note", { do: "notes" }],
-    ["A list", { do: "list" }],
-  ];
-  $("starters").append(
-    ...[0, 1, 2, 5, 6].map((n) => {
-      const button = el("button", "", PUT[n][0]);
-      button.type = "button";
-      button.addEventListener("click", () => act(PUT[n][1]));
+  function showTools(on) {
+    $("tools").hidden = !on;
+    $("more").setAttribute("aria-expanded", on);
+    if (on) $("tidy").focus();
+  }
+  $("more").addEventListener("click", () => showTools($("tools").hidden));
+  $("tools").addEventListener("keydown", (event) => {
+    const by = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (!by) return;
+    event.preventDefault();
+    const all = [...$("tools").querySelectorAll("button:not([hidden])")];
+    all[(all.indexOf(document.activeElement) + by + all.length) % all.length].focus();
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!$("tools").hidden && !event.target.closest("#tools, #more")) showTools(false);
+  });
+  for (const [name, run] of [
+    ["tidy", () => act({ do: "tidy" })],
+    ["all-small", () => view.sheets.filter((s) => !s.rolled && !s.small).forEach((s) => act({ do: "small", id: s.id, on: true }))],
+    ["back", () => act({ do: "back" })],
+    ["board-new", () => showBoard("", $("more"))],
+  ]) {
+    $(name).addEventListener("click", () => {
+      showTools(false);
+      run();
+    });
+  }
+
+  // ───────────── a line to type on, anywhere ─────────────
+
+  const line2 = $("type");
+  let hovered = null; // where the pointer is on the empty desk
+  desk.addEventListener("pointermove", (event) => {
+    hovered = event.target === desk || event.target.id === "empty" ? [event.clientX, event.clientY] : null;
+  }, { passive: true });
+  desk.addEventListener("pointerleave", () => (hovered = null));
+
+  function pickOut(id) {
+    if (picked === id) return;
+    picked = id;
+    for (const [other, nodes] of drawn) nodes.node.classList.toggle("picked", other === id);
+    // An empty line is not left beside another card.
+    if (typing && !words.value.trim() && typing.about !== id) stopTyping();
+  }
+
+  // Opens the line: at a point of the desk, beside the card `about`, or
+  // where the pointer is. What it makes comes to that spot.
+  function typeAt(point, { about = null, more = false, text = null } = {}) {
+    const sheet = about && current(about);
+    const free = point ?? hovered;
+    const box = desk.getBoundingClientRect();
+    const [x, y] = free ?? [box.left + box.width / 2 - 190, box.top + box.height * 0.36];
+    typing = { x, y, about: sheet ? about : null, more: more && Boolean(sheet), free: Boolean(free) };
+    if (sheet) pickOut(about);
+    if (text !== null) words.value = text;
+    line2.hidden = false;
+    showLook(false);
+    drawTyping();
+    words.focus();
+    mean();
+  }
+
+  function stopTyping() {
+    typing = null;
+    words.value = "";
+    line2.hidden = true;
+    drawTyping();
+    if (document.activeElement === document.body) desk.focus({ preventScroll: true });
+  }
+
+  // Beside its card where there is room, or on the desk; always in sight.
+  function drawTyping() {
+    if (typing?.about && !current(typing.about)) {
+      Object.assign(typing, { about: null, more: false });
+    }
+    drawShape();
+    if (!typing) return;
+    const sheet = current(typing.about);
+    line2.classList.toggle("beside", Boolean(sheet));
+    $("type-about").hidden = !sheet;
+    $("type-about").textContent = sheet ? sheet.title : "";
+    words.placeholder = sheet ? "Say what to change, or ask" : "Say what you want to see, or ask";
+    drawIdeas(sheet);
+    const frame = $("frame").getBoundingClientRect();
+    const { offsetWidth: w, offsetHeight: h } = line2;
+    const gap = 10;
+    let { x, y } = typing;
+    if (sheet && !sheet.rolled) {
+      const card = drawn.get(sheet.id).node.getBoundingClientRect();
+      y = card.top;
+      if (card.right + gap + w <= frame.right - 8) x = card.right + gap;
+      else if (card.left - gap - w >= frame.left + 8) x = card.left - gap - w;
+      else {
+        // Under it, or over its lower part, but never over what changes.
+        x = card.left;
+        y = card.bottom + gap + h <= frame.bottom - 8 ? card.bottom + gap : card.top - gap - h;
+        if (y < frame.top + 48) y = frame.bottom - h - 12;
+      }
+    }
+    const keep = (at, low, high) => Math.max(Math.min(at, high), low);
+    line2.style.left = `${keep(x - frame.left, 8, frame.width - w - 8)}px`;
+    line2.style.top = `${keep(y - frame.top, 48, frame.height - h - 8)}px`;
+  }
+
+  let ideasKey = "";
+  function drawIdeas(sheet) {
+    const ideas = sheet && !sheet.item?.asks ? sheet.ideas ?? [] : [];
+    const more = Boolean(sheet?.item) && !sheet.item.asks;
+    const key = JSON.stringify([sheet?.id, ideas, more, typing.more, sheet?.item?.changed]);
+    if (key === ideasKey) return;
+    ideasKey = key;
+    const all = ideas.map((idea) => {
+      const button = press(idea, () => tell(idea));
       return button;
-    }),
-  );
+    });
+    if (more) {
+      const button = press(typing.more ? "Fewer choices" : "More choices", () => {
+        typing.more = !typing.more;
+        drawTyping();
+      }, "faint");
+      button.setAttribute("aria-expanded", typing.more);
+      all.push(button);
+    }
+    $("ideas").replaceChildren(...all);
+  }
+
+  // What Enter would do, while it is typed. Only the newest answer counts.
+  let asks = 0;
+  let meaning = null;
+  function mean() {
+    clearTimeout(meaning);
+    const text = words.value.trim();
+    const mine = ++asks;
+    const show = (means) => {
+      const node = $("means");
+      node.className = means?.away ? "away" : "";
+      node.replaceChildren();
+      if (!means) return;
+      node.append(el("strong", "", means.does));
+      if (means.how) node.append(` ${means.how}`);
+      // It grew or shrank.
+      drawTyping();
+    };
+    if (!text) {
+      show(null);
+      return;
+    }
+    meaning = setTimeout(async () => {
+      const means = await invoke("canvas_means", { text, sheet: typing?.about ?? null }).catch(() => null);
+      if (mine === asks && typing) show(means);
+    }, 70);
+  }
+  words.addEventListener("input", mean);
+
+  // Does it, or sends it to the bot: one Enter either way.
+  async function tell(text) {
+    const about = typing?.about ?? null;
+    if (typing?.free) {
+      const box = desk.getBoundingClientRect();
+      spot = { x: typing.x - box.left, y: typing.y - box.top, when: Date.now() };
+    }
+    try {
+      say("");
+      const said = await invoke("canvas_say", { text, busy, sheet: about });
+      alone = said.alone;
+      if (said.line) say(said.line);
+      localStorage.setItem("typed", Number(localStorage.getItem("typed") ?? 0) + 1);
+      hint();
+      // Beside a card the next change may follow.
+      if (about && current(about) && said.line) {
+        words.value = "";
+        mean();
+        words.focus();
+      } else stopTyping();
+      return true;
+    } catch (error) {
+      spot = null;
+      const node = $("means");
+      node.className = "trouble";
+      node.textContent = String(error);
+      if (!typing) say(String(error), "trouble");
+      else drawTyping();
+      return false;
+    }
+  }
+  line2.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const text = words.value.trim();
+    if (text) tell(text);
+  });
+
+  // An empty spot: a click lets go of what is selected, or begins a line.
+  desk.addEventListener("click", (event) => {
+    if (event.target !== desk && !event.target.closest("#empty")) return;
+    if (event.target.closest("button")) return;
+    if (typing || picked) {
+      if (!words.value.trim()) stopTyping();
+      pickOut(null);
+      return;
+    }
+    typeAt([event.clientX, event.clientY]);
+  });
+  // The bar and the foot let go of it too.
+  document.addEventListener("pointerdown", (event) => {
+    if (!event.target.closest("#bar, #ledge") || event.target.closest("button, input")) return;
+    if (typing && !words.value.trim()) stopTyping();
+    pickOut(null);
+  });
+
+  // The hint goes once the user knows.
+  function hint() {
+    $("hint").classList.toggle("known", Number(localStorage.getItem("typed") ?? 0) >= 5);
+  }
+  hint();
 
   // A question about a sheet is asked in the bot's chat.
-  function toChat(id, text = "") {
-    invoke("canvas_to_chat", { id, text }).catch((error) => say(String(error), "trouble"));
+  function toChat(id, text = "", event = null) {
+    invoke("canvas_to_chat", { id, text, event }).catch((error) => say(String(error), "trouble"));
   }
 
-  // Fills the box with the start of a request, for the user to finish.
-  function begin(text) {
-    words.value = text;
-    words.focus();
+  // The menu of one event of a log, at the pointer or under the event.
+  const eventMenu = el("div");
+  eventMenu.id = "event-menu";
+  eventMenu.hidden = true;
+  eventMenu.setAttribute("role", "menu");
+  document.body.append(eventMenu);
+  let menuFrom = null;
+  function hideEventMenu(back) {
+    if (eventMenu.hidden) return;
+    eventMenu.hidden = true;
+    // A log that was drawn again has the event as another node.
+    const key = menuFrom?.dataset.key;
+    const from = menuFrom?.isConnected
+      ? menuFrom
+      : [...document.querySelectorAll(".log li > button")].find((line) => line.dataset.key === key);
+    menuFrom = null;
+    if (back) from?.focus();
   }
-
-  const menu = $("menu");
-  async function showMenu(on) {
-    const offers = on && (await invoke("canvas_offers").catch(() => ({ place: false, tools: [] })));
-    menu.hidden = !on;
-    $("pick").setAttribute("aria-expanded", on);
-    if (!on) return;
-    const live = (feed) => ({ do: "live", feed });
-    const items = [
-      ...PUT,
-      ["Weather", offers.place ? live({ kind: "weather" }) : () => begin("Weather in ")],
-      ["GitHub issues…", () => begin("Issues from ")],
-      offers.journal
-        ? ["This computer's log", live({ kind: "log" })]
-        : ["A log file…", () => begin("Show the log ~/")],
-      ...(offers.music ? [["Music player", live({ kind: "music" })]] : []),
-      ["Timer", live({ kind: "timer" })],
-      ["Controls", live({ kind: "controls" })],
-      ["Copies and downloads", live({ kind: "clips" })],
-      ["World clock", live({ kind: "clock" })],
-      ["News", live({ kind: "news" })],
-      ["Builds…", () => begin("Builds from ")],
-      ...(offers.home ? [["Home", live({ kind: "home" })]] : []),
-      ...(offers.agents ? [["Agents", live({ kind: "agents" })]] : []),
-      ...offers.tools.map((tool) => [tool.label, live(tool.feed)]),
-    ];
-    if (view?.closed) {
-      items.push([view.closed_board ? "The last removed board" : "The last closed sheet", { do: "back" }]);
-    }
-    items.push(["Your own"], ["Make an item…", () => begin("Make me a card with ")]);
-    for (const name of offers.items ?? []) items.push([name, { do: "item", name, kept: true }]);
-    items.push(["An item from a file…", () => $("item-file").click()], ["To start from"]);
-    for (const name of offers.ready ?? []) items.push([name, { do: "item", name, kept: false }]);
-    menu.replaceChildren(
-      ...items.map(([name, deed]) => {
-        if (!deed) return el("p", "group", name);
+  function showEventMenu(press, from, deeds) {
+    menuFrom = from;
+    eventMenu.replaceChildren(
+      ...deeds.map(([name, deed]) => {
         const button = el("button", "", name);
         button.type = "button";
         button.setAttribute("role", "menuitem");
         button.addEventListener("click", () => {
-          showMenu(false);
-          if (typeof deed === "function") deed();
-          else act(deed);
+          hideEventMenu(true);
+          deed();
         });
         return button;
       }),
     );
-    menu.firstChild.focus();
+    eventMenu.hidden = false;
+    const box = from.getBoundingClientRect();
+    const at = press ? [press.clientX, press.clientY] : [box.left + 12, box.top + 24];
+    const { offsetWidth: wide, offsetHeight: high } = eventMenu;
+    eventMenu.style.left = `${Math.max(4, Math.min(at[0], innerWidth - wide - 4))}px`;
+    eventMenu.style.top = `${Math.max(4, Math.min(at[1], innerHeight - high - 4))}px`;
+    eventMenu.firstChild.focus();
   }
-  $("pick").addEventListener("click", () => showMenu(menu.hidden));
-  menu.addEventListener("keydown", (event) => {
+  eventMenu.addEventListener("keydown", (event) => {
+    if (event.key === "Tab") {
+      event.preventDefault();
+      hideEventMenu(true);
+    }
     const by = { ArrowDown: 1, ArrowUp: -1 }[event.key];
     if (!by) return;
     event.preventDefault();
-    const all = [...menu.querySelectorAll("button")];
-    const next = all.indexOf(document.activeElement) + by;
-    all[(next + all.length) % all.length].focus();
+    const all = [...eventMenu.querySelectorAll("button")];
+    all[(all.indexOf(document.activeElement) + by + all.length) % all.length].focus();
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!event.target.closest("#event-menu")) hideEventMenu(false);
+  });
+  document.addEventListener("wheel", () => hideEventMenu(false), { passive: true });
+  window.addEventListener("blur", () => hideEventMenu(false));
+
+  // ───────────── the cards to pick from ─────────────
+
+  const menu = $("menu");
+  const find = $("find");
+  // Begins a request for the user to finish.
+  const begin = (text) => typeAt(null, { text });
+  const doing = (deed) => {
+    showMenu(false);
+    if (deed.begin) begin(deed.begin);
+    else if (deed.file) $("item-file").click();
+    else act(deed);
+  };
+
+  $("starters").append(...STARTERS.map((offer) => tile(offer, doing)));
+
+  let groups = [];
+  async function showMenu(on) {
+    if (on) {
+      stopTyping();
+      pickOut(null);
+      const offers = await invoke("canvas_offers").catch(() => ({ place: false, tools: [] }));
+      groups = offered(offers);
+    }
+    menu.hidden = !on;
+    $("pick").setAttribute("aria-expanded", on);
+    if (!on) return;
+    find.value = "";
+    drawOffers();
+    find.focus();
+  }
+  function drawOffers() {
+    const wanted = find.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const fits = (offer) => {
+      const text = `${offer.name} ${offer.also ?? ""}`.toLowerCase();
+      return wanted.every((word) => text.includes(word));
+    };
+    const found = groups
+      .map(([name, offers]) => [name, offers.filter(fits)])
+      .filter(([, offers]) => offers.length);
+    $("offers").replaceChildren(
+      ...found.flatMap(([name, offers]) => {
+        const all = el("div", "tiles");
+        all.append(...offers.map((offer) => tile(offer, doing)));
+        return name ? [el("p", "group", name), all] : [all];
+      }),
+    );
+    if (!found.length) {
+      $("offers").append(el("p", "faint", "No ready-made card is called that. Press Enter to ask for it."));
+    }
+    $("offers").scrollTop = 0;
+  }
+  find.addEventListener("input", drawOffers);
+  $("pick").addEventListener("click", () => showMenu(menu.hidden));
+  menu.addEventListener("keydown", (event) => {
+    const all = [...menu.querySelectorAll(".tile")];
+    if (event.key === "Enter" && event.target === find) {
+      event.preventDefault();
+      const text = find.value.trim();
+      if (!text) return;
+      if (all.length) all[0].click();
+      else {
+        showMenu(false);
+        typeAt(null, { text });
+      }
+      return;
+    }
+    const at = all.indexOf(document.activeElement);
+    const across = Math.max(1, all.filter((one) => one.offsetTop === all[0].offsetTop).length);
+    const by = { ArrowDown: across, ArrowUp: -across, ArrowRight: 1, ArrowLeft: -1 }[event.key];
+    if (!by || !all.length || (event.target === find && event.key !== "ArrowDown")) return;
+    event.preventDefault();
+    const next = at < 0 ? 0 : at + by;
+    if (next < 0) find.focus();
+    else all[Math.min(next, all.length - 1)].focus();
   });
   document.addEventListener("pointerdown", (event) => {
     if (!menu.hidden && !event.target.closest("#menu, #pick")) showMenu(false);
@@ -1066,39 +1409,32 @@
     if (file.size > 65_536) say("That file is too long for an item.", "trouble");
     else act({ do: "import", text: await file.text() });
   });
-  $("tidy").addEventListener("click", () => act({ do: "tidy" }));
   $("stop").addEventListener("click", () => invoke("cancel"));
-
-  $("add-bar").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const text = words.value.trim();
-    if (!text) return;
-    try {
-      say("");
-      const said = await invoke("canvas_say", { text, busy });
-      words.value = "";
-      alone = said.alone;
-      if (said.line) say(said.line);
-    } catch (error) {
-      say(String(error), "trouble");
-    }
-  });
 
   const writes = (node) => node?.matches?.("input:not([type=checkbox], [type=radio]), textarea");
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
-      if (!$("ask").hidden) closeAsk();
+      if (!eventMenu.hidden) hideEventMenu(true);
+      else if (!$("ask").hidden) closeAsk();
       else if (!menu.hidden) {
         showMenu(false);
         $("pick").focus();
+      } else if (!$("tools").hidden) {
+        showTools(false);
+        $("more").focus();
       } else if (naming !== null) {
         showBoard(null);
-        words.focus();
+        $("more").focus();
+      } else if (typing) {
+        const back = drawn.get(typing.about);
+        stopTyping();
+        back?.handle.focus();
       } else if (!$("look").hidden) {
         showLook(false);
-        $("look-open").focus();
+        $("more").focus();
       } else if (view?.trial) act({ do: "undo" });
       else if (writes(document.activeElement)) document.activeElement.blur();
+      else if (picked) pickOut(null);
       else invoke("canvas_close");
       return;
     }
@@ -1111,12 +1447,20 @@
       }
       return;
     }
-    // A letter typed on nothing in particular is for the box; it lands
-    // there because the box has the focus before the letter arrives.
+    // Enter on a card's title is for changing it.
+    const card = event.key === "Enter" && document.activeElement?.closest?.(".handle");
+    if (card && picked) {
+      event.preventDefault();
+      typeAt(null, { about: picked });
+      return;
+    }
+    // A letter typed on nothing in particular begins a line; it lands there
+    // because the line has the focus before the letter arrives.
     const letter = event.key.length === 1 && event.key !== " ";
     if (!letter || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
-    if (writes(document.activeElement) || !$("ask").hidden || !menu.hidden) return;
-    words.focus();
+    if (writes(document.activeElement) || document.activeElement?.matches?.("select")) return;
+    if (!$("ask").hidden || !menu.hidden || !eventMenu.hidden) return;
+    typeAt(null, { about: picked });
   });
 
   // ───────────── the window ─────────────
@@ -1256,7 +1600,7 @@
     .then((now) => {
       view = now;
       draw();
-      words.focus();
+      desk.focus({ preventScroll: true });
     })
     .catch((error) => say(String(error), "trouble"));
 })();

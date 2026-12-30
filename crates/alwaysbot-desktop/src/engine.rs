@@ -88,8 +88,7 @@ pub enum Command {
     /// Do-not-disturb on or off, as a touch command in pet mode put the
     /// pet away or it was pulled out again.
     Dnd(bool),
-    /// The pet was poked: open the newest envelope, or say what the bot is
-    /// doing.
+    /// The pet was poked: open the newest envelope.
     Poke,
     /// Text-only chat on (`Some(true)`), off (`Some(false)`) or switched
     /// (`None`): no microphone and no spoken replies. Kept in the settings.
@@ -1057,13 +1056,13 @@ fn about_canvas(
     emit(Update::Canvas(ask.clone()));
     // Which board it goes on is the canvas's to see to.
     let ask = match ask {
-        Ask::On(_, ask) => *ask,
+        Ask::On(_, ask) | Ask::To(_, _, ask) => *ask,
         ask => ask,
     };
     match ask {
         Ask::Write { request, title } => Some((request, title)),
         ask => {
-            let line = ReplyEvent::Sentence(crate::canvas::line(&ask));
+            let line = ReplyEvent::Sentence(crate::canvas::answer(&ask));
             local_reply(name, presence, voice, &[line], emit);
             None
         }
@@ -2416,6 +2415,19 @@ pub async fn run(
             }
             continue;
         }
+        // Something said out loud was answered here, without the brain (the
+        // canvas, music, a reminder): the voice side is done with it too,
+        // or the bot would look as if it still thinks.
+        if turn.is_none()
+            && hearing.is_none()
+            && briefing.is_none()
+            && answering.is_none()
+            && finding.is_none()
+        {
+            if let Some(link) = voice.as_mut() {
+                link.settled();
+            }
+        }
         // Facts learned in the reply now running say whether it was typed
         // or said.
         memory.set_learning(if spoken_turn {
@@ -3756,14 +3768,9 @@ pub async fn run(
                             let scene = scene!();
                             desk.open(None, &scene, &name, &mut presence, &mut voice, &mut emit)
                         } => {}
-                        _ => {
-                            let doing = presence.doing();
-                            if let Some(text) =
-                                alwaysbot_core::touch::poke_note(&name, doing, dnd.as_deref())
-                            {
-                                emit(Update::Chat(ChatEvent::Note { text }));
-                            }
-                        }
+                        // The click opened the chat, which says beside the
+                        // name what the bot is doing: no line for it.
+                        _ => {}
                     }
                 }
                 Some(Command::Media(playing)) => {
@@ -3925,6 +3932,13 @@ pub async fn run(
                         spoken_turn = false;
                         presence.cancelled();
                         emit(Update::Chat(ChatEvent::Note { text: "stopped".to_string() }));
+                        // What it wrote so far stays, and so does where the
+                        // words went.
+                        let reach = brain.reach();
+                        emit(Update::Chat(ChatEvent::Answered {
+                            by: format!("{} · {}", reach.label(), brain.name()),
+                            away: reach != alwaysbot_core::reach::Reach::ThisComputer,
+                        }));
                         emit(Update::Chat(ChatEvent::Done));
                     }
                 }
@@ -4625,6 +4639,14 @@ mod tests {
             seconds: 60,
         });
         assert!(!could_not_answer("Buddy", &slow).contains("Settings"));
+        // A tool that failed is no reason to pick another brain.
+        let stopped = TurnError::Brain(BrainError::Unfinished(
+            "the weather tool did not work. You can ask again.".to_string(),
+        ));
+        assert_eq!(
+            could_not_answer("Buddy", &stopped),
+            "Buddy could not answer: the weather tool did not work. You can ask again."
+        );
     }
 
     #[test]
@@ -6305,6 +6327,48 @@ mod tests {
         assert_eq!(bench.memory.recent_turns(10).unwrap().len(), 2);
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_spoken_request_answered_without_the_brain_ends_the_thinking() {
+        // Said out loud, and typed back only while do-not-disturb is on.
+        for quiet in [false, true] {
+            for heard in ["Show canvas.", "what have you done today?"] {
+                let mut bench = bench();
+                bench.config.voice.silence_seconds = 0.2;
+                let takes = Duration::from_millis(100);
+                let (link, microphone, synth) = link(&bench, heard, takes);
+                let updates = play_with(&bench, &Stuck, Some(link), |send| async move {
+                    let mut request = spoken_request().into_iter();
+                    microphone
+                        .send(VoiceInput::Frame(request.next().unwrap()))
+                        .ok()
+                        .unwrap();
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    if quiet {
+                        send.send(Command::ToggleDnd).unwrap();
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                    for frame in request {
+                        microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
+                    }
+                    tokio::time::sleep(Duration::from_millis(1000)).await;
+                    send.send(Command::Quit).unwrap();
+                })
+                .await;
+                let chat = chat(&updates);
+                assert!(
+                    chat.iter().any(|e| matches!(e, ChatEvent::Bot { .. })),
+                    "{heard}: {chat:?}"
+                );
+                assert_eq!(synth.said().is_empty(), quiet, "{heard}");
+                let faces = faces(&updates);
+                assert!(faces.iter().any(|f| f.mood == "listening"), "{heard}");
+                let last = faces.last().unwrap();
+                assert_ne!(last.mood, "thinking", "{heard}, quiet: {quiet}");
+                assert!(!last.stoppable, "{heard}, quiet: {quiet}");
+            }
+        }
+    }
+
     /// Understands each utterance as the next of its lines.
     struct Lines(std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<&'static str>>>);
 
@@ -7608,6 +7672,10 @@ mod tests {
                 ChatEvent::Note {
                     text: "stopped".to_string()
                 },
+                ChatEvent::Answered {
+                    by: "cloud · stuck".to_string(),
+                    away: true
+                },
                 ChatEvent::Done,
             ]
         );
@@ -7616,10 +7684,10 @@ mod tests {
     }
 
     /// The pet's touch commands: putting it away turns do-not-disturb on
-    /// and pulling it out turns it off; a poke says what the bot is doing
-    /// only when there is something to say.
+    /// and pulling it out turns it off; a poke with nothing to open
+    /// leaves no line in the chat, however often it comes.
     #[tokio::test]
-    async fn touch_commands_set_do_not_disturb_and_a_poke_answers() {
+    async fn touch_commands_set_do_not_disturb_and_a_poke_writes_nothing() {
         let bench = bench();
         let updates = play(&bench, &Stuck, |send| async move {
             send.send(Command::Poke).unwrap();
@@ -7629,6 +7697,11 @@ mod tests {
             send.send(Command::Poke).unwrap();
             tokio::time::sleep(Duration::from_millis(150)).await;
             send.send(Command::Dnd(false)).unwrap();
+            // While a reply is being worked out.
+            send.send(Command::Send("hello".to_string())).unwrap();
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            send.send(Command::Poke).unwrap();
+            send.send(Command::Poke).unwrap();
             tokio::time::sleep(Duration::from_millis(150)).await;
             send.send(Command::Quit).unwrap();
         })
@@ -7640,8 +7713,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(notes.len(), 1, "{notes:?}");
-        assert!(notes[0].contains("do not disturb is on"), "{notes:?}");
+        assert!(notes.is_empty(), "{notes:?}");
         let faces = faces(&updates);
         assert!(faces.iter().any(|f| f.dnd.is_some()));
         assert!(faces.last().unwrap().dnd.is_none());
