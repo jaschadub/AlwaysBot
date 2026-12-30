@@ -166,18 +166,7 @@ pub fn changes_things(manifest: &DocumentMut) -> bool {
 /// once more after the model stopped without answering. Any doubt (a
 /// missing or unreadable manifest, an odd name) counts as not repeatable.
 pub fn repeatable(project: &Path, tool: &str) -> bool {
-    if tool.is_empty()
-        || !tool
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-    {
-        return false;
-    }
-    let Ok(text) = fs::read_to_string(project.join("tools").join(format!("{tool}.clad.toml")))
-    else {
-        return false;
-    };
-    let Ok(manifest) = text.parse::<DocumentMut>() else {
+    let Some(manifest) = manifest_of(project, tool) else {
         return false;
     };
     let asks = manifest
@@ -186,6 +175,26 @@ pub fn repeatable(project: &Path, tool: &str) -> bool {
         .and_then(Item::as_bool)
         .unwrap_or(false);
     !asks && !changes_things(&manifest)
+}
+
+/// Whether `tool` only looks things up, whether or not it asks first. Any
+/// doubt counts as a tool that changes things.
+pub fn only_reads(project: &Path, tool: &str) -> bool {
+    manifest_of(project, tool).is_some_and(|manifest| !changes_things(&manifest))
+}
+
+fn manifest_of(project: &Path, tool: &str) -> Option<DocumentMut> {
+    if tool.is_empty()
+        || !tool
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return None;
+    }
+    fs::read_to_string(project.join("tools").join(format!("{tool}.clad.toml")))
+        .ok()?
+        .parse()
+        .ok()
 }
 
 /// Sets `human_approval` in one manifest's text: on when `ask_all` is set or

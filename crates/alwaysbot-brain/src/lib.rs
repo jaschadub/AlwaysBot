@@ -71,6 +71,11 @@ pub enum BrainError {
     Failed { brain: String, reason: String },
     #[error("{brain} did not answer within {seconds} seconds")]
     Timeout { brain: String, seconds: u64 },
+    /// The brain began and stopped partway, and it may not be known what it
+    /// did. The words are whole sentences for the user: nothing is wrong
+    /// with the setup and no other brain may be tried.
+    #[error("{0}")]
+    Unfinished(String),
 }
 
 impl BrainError {

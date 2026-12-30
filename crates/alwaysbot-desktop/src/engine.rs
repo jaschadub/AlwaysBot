@@ -4625,6 +4625,14 @@ mod tests {
             seconds: 60,
         });
         assert!(!could_not_answer("Buddy", &slow).contains("Settings"));
+        // A tool that failed is no reason to pick another brain.
+        let stopped = TurnError::Brain(BrainError::Unfinished(
+            "the weather tool did not work. You can ask again.".to_string(),
+        ));
+        assert_eq!(
+            could_not_answer("Buddy", &stopped),
+            "Buddy could not answer: the weather tool did not work. You can ask again."
+        );
     }
 
     #[test]

@@ -21,6 +21,8 @@ use uuid::Uuid;
 
 use crate::{Answer, Brain, BrainError, BrainRequest, Origin};
 
+mod unfinished;
+
 const NAME: &str = "symbiont";
 
 /// Symbiont truncates caller instructions beyond this many bytes, so longer
@@ -63,9 +65,13 @@ impl SymbiontBrain {
     /// Notes each tool call of the reply in the activity log: the ones that
     /// ran, with where their data went, and the ones that were turned down.
     fn record_tools(&self, body: &Value) {
+        self.record_runs(tool_runs(body));
+    }
+
+    fn record_runs(&self, runs: impl IntoIterator<Item = ToolRun>) {
         let Some(paths) = &self.activity else { return };
         let project = paths.symbiont();
-        for run in tool_runs(body) {
+        for run in runs {
             let entry = match run {
                 ToolRun::Ran(tool) => activity::tool_entry(
                     &project,
@@ -105,7 +111,9 @@ impl SymbiontBrain {
     /// Asks the runtime, and once more when the model stopped without a
     /// word after looking things up (a "no-progress turn", which small
     /// local models do now and then) and every tool it ran only reads, so
-    /// running them again does no harm.
+    /// running them again does no harm. The same goes for a tool that only
+    /// reads and failed, which ends the whole request in Symbiont (see
+    /// [`unfinished`]).
     ///
     /// When the user asks for the web ("find online"), the prompt says to
     /// use the search tool now, and an answer given without any search is
@@ -114,9 +122,11 @@ impl SymbiontBrain {
     async fn call(&self, request: &BrainRequest) -> Result<Called, BrainError> {
         let note = self.web_note(request);
         let first = match self.call_once(request, false, note).await {
-            Err(Failure { again: true, .. }) => {
+            Err(Failure {
+                again: Some(why), ..
+            }) => {
                 return self
-                    .call_once(request, true, &format!("{note}{RETRY_NOTE}"))
+                    .call_once(request, true, &format!("{note}{why}"))
                     .await
                     .map_err(|failure| failure.error)
             }
@@ -171,6 +181,26 @@ impl SymbiontBrain {
                 .as_deref()
                 .is_some_and(|project| alwaysbot_core::permissions::repeatable(project, tool)),
         })
+    }
+
+    /// The failure for a request whose outcome Symbiont does not know, and
+    /// how to ask once more when that cannot do anything twice.
+    fn unfinished(&self, body: &Value, retry: bool) -> Failure {
+        let project = self.project.as_deref();
+        let run = project.and_then(|project| unfinished::read(project, body));
+        if let Some(run) = &run {
+            self.record_runs(run.tools.iter().cloned().map(ToolRun::Ran));
+        }
+        let again = match (&run, project) {
+            (Some(run), Some(project)) if !retry && run.repeatable(project) => {
+                Some(run.retry_note())
+            }
+            _ => None,
+        };
+        Failure {
+            error: BrainError::Unfinished(unfinished::explain(run.as_ref(), project)),
+            again,
+        }
     }
 
     async fn call_once(
@@ -233,6 +263,9 @@ impl SymbiontBrain {
             };
             return Err(BrainError::failed(NAME, format!("{status}: {hint}")).into());
         }
+        if status == reqwest::StatusCode::CONFLICT && unfinished::is_unresolved(&body) {
+            return Err(self.unfinished(&body, retry));
+        }
         if !status.is_success() {
             let detail = failure_detail(&body, &text);
             let again = !retry && no_progress(&body) && self.repeatable(&body);
@@ -242,7 +275,7 @@ impl SymbiontBrain {
             }
             return Err(Failure {
                 error: BrainError::failed(NAME, format!("{status}: {detail}")),
-                again,
+                again: again.then(|| RETRY_NOTE.to_string()),
             });
         }
 
@@ -263,18 +296,16 @@ impl SymbiontBrain {
 const RETRY_NOTE: &str = "\n\n(Your last try looked things up but stopped without a reply. \
                           Now answer exactly what was asked, in one or two short sentences.)";
 
-/// A call that did not answer, and whether trying once more is safe.
+/// A call that did not answer.
 struct Failure {
     error: BrainError,
-    again: bool,
+    /// What to add to the prompt to try once more, when that is safe.
+    again: Option<String>,
 }
 
 impl From<BrainError> for Failure {
     fn from(error: BrainError) -> Self {
-        Failure {
-            error,
-            again: false,
-        }
+        Failure { error, again: None }
     }
 }
 
@@ -922,6 +953,176 @@ mod tests {
             assert!(reply.unwrap_err().to_string().contains("no-progress"));
             assert_eq!(requests, 1, "{manifest}");
         }
+    }
+
+    const READS: &str = "[tool]\nname = \"weather\"\n[http]\nmethod = \"GET\"\n";
+    const READS_BUT_ASKS: &str =
+        "[tool]\nname = \"weather\"\nhuman_approval = true\n[http]\nmethod = \"GET\"\n";
+    const CHANGES: &str = "[tool]\nname = \"send_mail\"\n[http]\nmethod = \"POST\"\n";
+    const RUN_ID: &str = "35b2b4ec-ec3f-46b0-9335-7e7caa2761bc";
+
+    /// The journal Symbiont 3.0.2 leaves behind when a call to `tool` fails,
+    /// cut down to what matters here.
+    fn failed_run(tool: &str, content: &str) -> Vec<Value> {
+        vec![
+            json!({"Started": {"config": {}}}),
+            json!({"ToolDispatchStarted": {"dispatch_id": "d1", "tool_name": tool}}),
+            json!({"ToolDispatchFinished": {"dispatch_id": "d1", "is_error": true}}),
+            json!({"ToolBatchCompleted": {"observations": [
+                {"source": format!("toolclad:{tool}"), "content": content, "is_error": true}
+            ]}}),
+            json!({"Terminated": {"reason": "UnconfirmedEffects"}}),
+        ]
+    }
+
+    /// A project with `tool`, and a runtime that answers 409 `conflicts`
+    /// times, pointing to a journal with `events` (none is written when
+    /// empty), and with a reply after that. Returns the reply, the requests'
+    /// identifiers and prompts, and what the activity log says.
+    async fn unresolved(
+        tool: &str,
+        manifest: &str,
+        events: &[Value],
+        conflicts: u64,
+    ) -> (
+        Result<String, BrainError>,
+        Vec<(String, String)>,
+        Vec<String>,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: dir.path().to_path_buf(),
+        };
+        let project = paths.symbiont();
+        let governed = project.join(".symbiont/governed");
+        std::fs::create_dir_all(project.join("tools")).unwrap();
+        std::fs::create_dir_all(&governed).unwrap();
+        std::fs::write(
+            project.join("tools").join(format!("{tool}.clad.toml")),
+            manifest,
+        )
+        .unwrap();
+        let journal = governed.join(format!("agent.{RUN_ID}.jsonl"));
+        if !events.is_empty() {
+            let lines: String = events
+                .iter()
+                .map(|event| format!("{}\n", json!({"payload": {"entry": {"event": event}}})))
+                .collect();
+            std::fs::write(&journal, lines).unwrap();
+        }
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(409).set_body_json(json!({
+                "status": "unresolved",
+                "error": "The original outcome requires reconciliation; no work repeated.",
+                "audit": {"run_id": RUN_ID, "path": journal, "public_key": "00"},
+            })))
+            .up_to_n_times(conflicts)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"response": "[calm] I could not find out."})),
+            )
+            .mount(&server)
+            .await;
+        let (tx, _rx) = unbounded_channel();
+        let reply = brain(server.uri(), "ALWAYSBOT_TEST_TOKEN_UNSET")
+            .with_project(Some(project))
+            .with_activity(Some(paths.clone()))
+            .reply(&request(), &tx)
+            .await;
+        let requests = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| {
+                let body: Value = serde_json::from_slice(&r.body).unwrap();
+                (
+                    r.headers["Idempotency-Key"].to_str().unwrap().to_string(),
+                    body["prompt"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        let log = activity::recent(&paths, 10)
+            .into_iter()
+            .map(|item| item.entry.what)
+            .collect();
+        (reply, requests, log)
+    }
+
+    #[tokio::test]
+    async fn a_failed_lookup_is_asked_once_more_as_a_new_request() {
+        let events = failed_run("weather", r#"{"status":"error","http_status":503}"#);
+        let (reply, requests, log) = unresolved("weather", READS, &events, 1).await;
+        assert_eq!(reply.unwrap(), "[calm] I could not find out.");
+        assert_eq!(requests.len(), 2);
+        assert_ne!(requests[0].0, requests[1].0);
+        assert!(requests[1].1.contains("the weather tool did not work"));
+        assert!(requests[1].1.contains("HTTP status 503"));
+        assert_eq!(log, ["ran weather"]);
+    }
+
+    #[tokio::test]
+    async fn a_lookup_that_fails_twice_is_explained_and_not_tried_again() {
+        let events = failed_run("weather", "ToolClad error: outbound request failed");
+        let (reply, requests, _) = unresolved("weather", READS, &events, 9).await;
+        let error = reply.unwrap_err();
+        assert!(matches!(error, BrainError::Unfinished(_)));
+        let said = error.to_string();
+        assert!(said.starts_with("the weather tool did not work (outbound request failed)"));
+        assert!(said.contains("nothing was changed"), "{said}");
+        assert!(!said.contains("409") && !said.contains("reconciliation"));
+        assert_eq!(requests.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_failed_tool_that_changes_things_is_never_run_again() {
+        let events = failed_run("send_mail", "ToolClad error: timed out");
+        let (reply, requests, log) = unresolved("send_mail", CHANGES, &events, 1).await;
+        let said = reply.unwrap_err().to_string();
+        assert!(said.contains("the send_mail tool was started"), "{said}");
+        assert!(said.contains("Check whether it worked"), "{said}");
+        assert_eq!(requests.len(), 1);
+        assert_eq!(log, ["ran send_mail"]);
+    }
+
+    #[tokio::test]
+    async fn a_lookup_that_asks_first_is_not_repeated_but_changed_nothing() {
+        let events = failed_run("weather", "not from the runtime");
+        let (reply, requests, _) = unresolved("weather", READS_BUT_ASKS, &events, 1).await;
+        let said = reply.unwrap_err().to_string();
+        assert!(
+            said.starts_with("the weather tool did not work. "),
+            "{said}"
+        );
+        assert_eq!(requests.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn without_a_whole_journal_nothing_is_repeated() {
+        // No journal here (the runtime is on another computer), and one that
+        // stops before the run's end.
+        let mut cut = failed_run("weather", "ToolClad error: x");
+        cut.pop();
+        for (events, expect) in [(vec![], "cannot say"), (cut, "weather tool did not work")] {
+            let (reply, requests, _) = unresolved("weather", READS, &events, 1).await;
+            let said = reply.unwrap_err().to_string();
+            assert!(said.contains(expect), "{said}");
+            assert_eq!(requests.len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_journal_is_only_read_from_the_projects_own_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join(format!("agent.{RUN_ID}.jsonl"));
+        std::fs::write(&outside, "").unwrap();
+        let project = dir.path().join("symbiont");
+        let body = json!({"audit": {"run_id": RUN_ID, "path": outside}});
+        assert_eq!(unfinished::read(&project, &body), None);
     }
 
     #[test]
