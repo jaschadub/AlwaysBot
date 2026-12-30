@@ -10,8 +10,10 @@ use serde_json::Value;
 use super::cut;
 use super::facts::Item;
 use super::feeds::{line, when, Fetched};
+use super::panel::{Block, Button, Card};
 use super::surface::{Slot, Tone, Unit, MAX_CELL};
 use crate::agent_hooks::{Doing, Heard, Tool};
+use crate::agent_running::{unheard, Running, CAN_LOOK};
 
 /// Agents listed of each kind.
 const MAX_AGENTS: usize = 30;
@@ -51,35 +53,89 @@ pub struct Runtime {
     pub held: Value,
 }
 
+/// Codex or Antigravity on this computer.
+#[derive(Debug, Clone)]
+pub struct Seen {
+    pub tool: Tool,
+    /// Its hooks tell AlwaysBot of its sessions.
+    pub watched: bool,
+    /// It runs those hooks, where that is known.
+    pub trusted: Option<bool>,
+    pub heard: Vec<Heard>,
+    /// The sessions that are open, told of or not.
+    pub running: Vec<Running>,
+    /// Its hooks file, as the user knows it.
+    pub file: String,
+}
+
+impl Seen {
+    /// What to do so that its sessions say more, if there is anything.
+    fn hint(&self, silent: usize) -> Option<String> {
+        let name = self.tool.name();
+        if !self.watched {
+            let first = match silent {
+                0 => format!("{name} is not watched, so its sessions do not say what they do."),
+                1 => format!("{name} is not watched, so its session does not say what it does."),
+                _ => format!("{name} is not watched, so its sessions do not say what they do."),
+            };
+            return Some(format!(
+                "{first} Watching adds AlwaysBot's command to {}. Your own hooks there stay as \
+                 they are.",
+                self.file
+            ));
+        }
+        if self.trusted == Some(false) {
+            return Some(format!(
+                "{name} does not run AlwaysBot's hooks yet. Restart {name} and choose to trust \
+                 them when it asks, or type /hooks there. Then send it a message."
+            ));
+        }
+        if silent > 0 {
+            return Some(format!(
+                "\u{201c}Open\u{201d} has not said what it does yet. It does with its next message. If \
+                 not, it is from before {name} was watched: close it and start it again."
+            ));
+        }
+        (self.heard.is_empty() && !CAN_LOOK).then(|| {
+            format!(
+                "No session has said anything yet. One shows up with its next message to {name}."
+            )
+        })
+    }
+}
+
 /// The sheet. A kind that is not used on this computer is `None`; one that
-/// could not be asked says why. `heard` has the tools whose hooks are on,
-/// `silent` those that are there and could be turned on.
+/// could not be asked says why.
 pub fn sheet(
     claude: Option<Result<Value, String>>,
     symbiont: Option<Result<Runtime, String>>,
-    heard: Vec<(Tool, Vec<Heard>)>,
-    silent: &[Tool],
+    tools: Vec<Seen>,
     now: DateTime<Local>,
 ) -> Fetched {
     let claude = claude.map(|answer| answer.and_then(|answer| sessions(&answer)));
     let symbiont = symbiont.map(|answer| answer.and_then(|answer| runtime(&answer)));
-    let heard: Vec<(Tool, Vec<Agent>)> = heard
+    let tools: Vec<(Seen, Vec<Agent>, usize)> = tools
         .into_iter()
-        .map(|(tool, all)| (tool, all.iter().map(|one| hooked(one, now)).collect()))
+        .map(|seen| {
+            let silent = unheard(&seen.running, &seen.heard);
+            let mut agents: Vec<Agent> = seen.heard.iter().map(|one| hooked(one, now)).collect();
+            agents.extend(silent.iter().map(|one| open(one, now)));
+            (seen, agents, silent.len())
+        })
         .collect();
     let waiting = [&claude, &symbiont]
         .into_iter()
         .flatten()
         .flatten()
         .flatten()
-        .chain(heard.iter().flat_map(|(_, agents)| agents))
+        .chain(tools.iter().flat_map(|(_, agents, _)| agents))
         .filter(|agent| agent.group == Group::WaitsForYou)
         .count();
     let answered = [&claude, &symbiont]
         .into_iter()
         .flatten()
         .any(Result::is_ok)
-        || !heard.is_empty();
+        || tools.iter().any(|(seen, ..)| seen.watched);
     let mut items: Vec<Item> = Vec::new();
     // "0" would be a claim nobody made when no one answered.
     if answered {
@@ -107,11 +163,28 @@ pub fn sheet(
             vec![agent.state, name]
         }));
     }
-    for (tool, agents) in heard {
+    for (seen, agents, silent) in tools {
         let columns = ["State", "Folder"];
-        items.push(table(tool.name(), &columns, Ok(agents), |agent| {
-            vec![agent.state, format!("{} · {}", agent.place, agent.name)]
-        }));
+        let name = seen.tool.name();
+        let hint = seen.hint(silent);
+        // "Nothing is running" is not known of one that does not tell.
+        if !agents.is_empty() || (hint.is_none() && seen.watched) {
+            items.push(table(name, &columns, Ok(agents), |agent| {
+                vec![agent.state, format!("{} · {}", agent.place, agent.name)]
+            }));
+        }
+        let Some(text) = hint else { continue };
+        let mut blocks = vec![Block::Note { text }];
+        if !seen.watched {
+            blocks.push(Block::Buttons {
+                buttons: vec![Button::main(
+                    format!("{WATCH}{}", seen.tool.id()),
+                    format!("Watch {name}"),
+                )],
+            });
+        }
+        let card = Card::new(blocks);
+        items.push((format!("About {name}"), Slot::Panel { card }));
     }
     if let Some(symbiont) = symbiont {
         let columns = ["State", "Agent"];
@@ -119,14 +192,25 @@ pub fn sheet(
             vec![agent.state, agent.name]
         }));
     }
-    for tool in silent {
-        let text = format!(
-            "Not watched. To see its sessions here: alwaysbot agents watch {}",
-            tool.id()
-        );
-        items.push((tool.name().to_string(), Slot::Text { text }));
-    }
     Fetched { title: None, items }
+}
+
+/// The start of a button's key that turns the watching of a tool on.
+pub const WATCH: &str = "watch:";
+
+/// A session that is open and has not said what it does.
+fn open(running: &Running, now: DateTime<Local>) -> Agent {
+    let began = Local.timestamp_opt(running.began, 0).single();
+    Agent {
+        group: Group::Idle,
+        name: began
+            .filter(|_| running.began > 0)
+            .map(|at| when(at, now))
+            .unwrap_or_default(),
+        state: "Open".to_string(),
+        place: folder_name(&running.folder),
+        began: running.began * 1000,
+    }
 }
 
 /// A session known from its hooks. It has no name, so it goes by when it
@@ -366,7 +450,7 @@ mod tests {
             {"cwd": "/home/a/api", "kind": "background", "id": "d", "startedAt": at(6),
              "state": "done", "status": "idle", "pid": 4},
         ]);
-        let fetched = sheet(Some(Ok(claude)), None, Vec::new(), &[], noon());
+        let fetched = sheet(Some(Ok(claude)), None, Vec::new(), noon());
         assert!(matches!(
             fetched.items[0].1,
             Slot::Metric { value, tone: Tone::Caution, .. } if value == 2.0
@@ -405,8 +489,7 @@ mod tests {
             one(Doing::Working, "", 720),
             one(Doing::Asking, "Bash", 720),
         ];
-        let heard = vec![(Tool::Codex, codex)];
-        let fetched = sheet(None, None, heard, &[Tool::Antigravity], noon());
+        let fetched = sheet(None, None, vec![seen(codex, &[])], noon());
         assert!(matches!(fetched.items[0].1, Slot::Metric { value, .. } if value == 1.0));
         let rows = rows(&fetched.items[1]);
         let states: Vec<&str> = rows.iter().map(|row| row[0].as_str()).collect();
@@ -415,8 +498,65 @@ mod tests {
             ["Asks to use Bash", "Quiet for 12 min", "Idle for 1 h"]
         );
         assert!(rows[0][1].starts_with("shop · "));
-        assert!(matches!(&fetched.items[2].1,
-            Slot::Text { text } if text.ends_with("alwaysbot agents watch antigravity")));
+        assert_eq!(fetched.items.len(), 2);
+    }
+
+    fn seen(heard: Vec<Heard>, open: &[&str]) -> Seen {
+        let running = |folder: &&str| Running {
+            folder: folder.to_string(),
+            began: noon().timestamp() - 600,
+        };
+        Seen {
+            tool: Tool::Codex,
+            watched: true,
+            trusted: Some(true),
+            heard,
+            running: open.iter().map(running).collect(),
+            file: "~/.codex/hooks.json".into(),
+        }
+    }
+
+    /// The words and the buttons under a tool's sessions.
+    fn about(item: &Item) -> (String, usize) {
+        let Slot::Panel { card } = &item.1 else {
+            panic!("{item:?}")
+        };
+        card.check().unwrap();
+        let Block::Note { text } = &card.blocks[0] else {
+            panic!("{card:?}")
+        };
+        (text.clone(), card.blocks.len() - 1)
+    }
+
+    #[test]
+    fn an_open_session_shows_although_it_said_nothing() {
+        let codex = seen(Vec::new(), &["/home/a/shop"]);
+        let fetched = sheet(None, None, vec![codex.clone()], noon());
+        assert_eq!(rows(&fetched.items[1])[0][0], "Open");
+        assert!(rows(&fetched.items[1])[0][1].starts_with("shop · "));
+        let (text, buttons) = about(&fetched.items[2]);
+        assert!(text.contains("next message") && buttons == 0, "{text}");
+
+        let untrusted = Seen {
+            trusted: Some(false),
+            ..codex.clone()
+        };
+        let fetched = sheet(None, None, vec![untrusted], noon());
+        assert!(about(&fetched.items[2]).0.contains("/hooks"));
+
+        let off = Seen {
+            watched: false,
+            trusted: None,
+            ..codex
+        };
+        // No count when nobody can say that they wait.
+        let fetched = sheet(None, None, vec![off], noon());
+        assert_eq!(rows(&fetched.items[0]).len(), 1);
+        let (text, buttons) = about(&fetched.items[1]);
+        assert!(
+            text.contains("~/.codex/hooks.json") && buttons == 1,
+            "{text}"
+        );
     }
 
     #[test]
@@ -436,13 +576,7 @@ mod tests {
             {"id": "3", "agent_id": "helper", "kind": "tool_call",
              "summary": "tool_call old", "status": "approved"},
         ]);
-        let fetched = sheet(
-            None,
-            Some(Ok(Runtime { agents, held })),
-            Vec::new(),
-            &[],
-            noon(),
-        );
+        let fetched = sheet(None, Some(Ok(Runtime { agents, held })), Vec::new(), noon());
         assert_eq!(
             rows(&fetched.items[1]),
             [
@@ -460,7 +594,6 @@ mod tests {
             Some(Ok(json!([]))),
             Some(Err("Symbiont is not running".into())),
             Vec::new(),
-            &[],
             noon(),
         );
         let text = |n: usize| match &fetched.items[n].1 {
@@ -470,7 +603,7 @@ mod tests {
         assert_eq!(text(1), "Nothing is running.");
         assert_eq!(text(2), "Symbiont is not running");
         // No count when nobody answered.
-        let fetched = sheet(None, Some(Err("no".into())), Vec::new(), &[], noon());
+        let fetched = sheet(None, Some(Err("no".into())), Vec::new(), noon());
         assert_eq!(fetched.items.len(), 1);
     }
 }

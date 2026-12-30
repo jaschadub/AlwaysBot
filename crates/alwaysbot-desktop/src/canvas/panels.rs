@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 use alwaysbot_audio::knobs;
 use alwaysbot_brain::home::{carry_out, Job};
+use alwaysbot_core::agent_hooks::{self, Tool};
+use alwaysbot_core::canvas::agents;
 use alwaysbot_core::canvas::panel::{
     self, ask, house, news, timer, Block, Button, Carry, Line, Value,
 };
@@ -431,8 +433,28 @@ fn done(app: &AppHandle, feed: &Feed, key: &str, value: &Value) -> Result<(), St
         }
         Feed::Clips => clip(key),
         Feed::Home => at_home(app, &paths, key, value),
+        Feed::Agents => watch(key),
         _ => Ok(()),
     }
+}
+
+/// Adds AlwaysBot's command to the hooks of the tool whose button was
+/// pressed, as `alwaysbot agents watch` does. The words above the button say
+/// so.
+fn watch(key: &str) -> Result<(), String> {
+    let tool = key
+        .strip_prefix(agents::WATCH)
+        .and_then(|id| Tool::ALL.into_iter().find(|tool| tool.id() == id))
+        .ok_or("There is no such agent.")?;
+    // Next to an AppImage's own program is a folder that is gone when it
+    // quits, so there only the one of the terminal will do.
+    let program = match std::env::var_os("APPIMAGE") {
+        Some(_) => alwaysbot_core::autostart::on_path("alwaysbot"),
+        None => alwaysbot_core::program::command_line(),
+    }
+    .ok_or("The alwaysbot command is not installed here, and the hooks need it.")?;
+    let command = agent_hooks::command(tool, &program);
+    agent_hooks::switch(&tool.file(), tool, Some(&command)).map(|_| ())
 }
 
 fn at_home(app: &AppHandle, paths: &Paths, key: &str, value: &Value) -> Result<(), String> {

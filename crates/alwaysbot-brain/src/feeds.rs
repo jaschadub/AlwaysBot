@@ -24,6 +24,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use alwaysbot_core::agent_hooks::{self, Tool};
+use alwaysbot_core::agent_running;
 use alwaysbot_core::approval::Standing;
 use alwaysbot_core::canvas::feeds::{self, Feed, Fetched, Offer, Trouble};
 use alwaysbot_core::canvas::panel::clock::Tz;
@@ -144,15 +145,11 @@ async fn other_agents(paths: &Paths, config: &Config) -> Result<Fetched, String>
     let claude = alwaysbot_core::program::found("claude");
     let gate = runtime(paths, config);
     let now = Local::now();
-    let (on, off): (Vec<Tool>, Vec<Tool>) = Tool::ALL
-        .into_iter()
-        .partition(|&tool| agent_hooks::is_on(tool));
-    let silent: Vec<Tool> = off.into_iter().filter(|tool| tool.is_here()).collect();
-    let heard: Vec<_> = on
-        .into_iter()
-        .map(|tool| (tool, agent_hooks::heard(&paths.home, tool, now.timestamp())))
-        .collect();
-    if !claude && gate.is_none() && heard.is_empty() && silent.is_empty() {
+    let home = paths.home.clone();
+    let tools = tokio::task::spawn_blocking(move || seen(&home, now.timestamp()))
+        .await
+        .unwrap_or_default();
+    if !claude && gate.is_none() && tools.is_empty() {
         return Err(
             "I found no Claude Code, Codex, Antigravity or Symbiont on this computer".to_string(),
         );
@@ -173,7 +170,33 @@ async fn other_agents(paths: &Paths, config: &Config) -> Result<Fetched, String>
         Err(why) if why.contains("did not answer") => Err("Symbiont is not running.".to_string()),
         Err(why) => Err(why),
     });
-    Ok(agents::sheet(sessions, runtime, heard, &silent, now))
+    Ok(agents::sheet(sessions, runtime, tools, now))
+}
+
+/// Codex and Antigravity, if they are here, with what is known of their
+/// sessions.
+fn seen(home: &Path, now: i64) -> Vec<agents::Seen> {
+    Tool::ALL
+        .into_iter()
+        .filter_map(|tool| {
+            let watched = agent_hooks::is_on(tool);
+            let running = agent_running::running(tool);
+            if !watched && running.is_empty() && !tool.is_here() {
+                return None;
+            }
+            Some(agents::Seen {
+                tool,
+                watched,
+                trusted: watched.then(|| agent_hooks::is_trusted(tool)).flatten(),
+                heard: match watched {
+                    true => agent_hooks::heard(home, tool, &running, now),
+                    false => Vec::new(),
+                },
+                running,
+                file: alwaysbot_core::paths::tilde(&tool.file()),
+            })
+        })
+        .collect()
 }
 
 /// Claude Code's own list of its sessions, finished ones included.

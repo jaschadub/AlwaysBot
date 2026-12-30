@@ -21,6 +21,7 @@ use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Number, Value};
 
+use crate::agent_running::{same, Running};
 use crate::paths::expand_home;
 
 /// How the command is told from the user's own hooks.
@@ -158,9 +159,54 @@ fn command_on_windows(tool: Tool, program: &str) -> String {
     }
 }
 
+/// The full path of AlwaysBot's program for that command: a tool started
+/// from a menu may not have the terminal's `PATH`.
+pub fn program_at(program: &Path) -> PathBuf {
+    let bare = program.to_str().filter(|_| program.is_relative());
+    bare.and_then(crate::autostart::on_path)
+        .unwrap_or_else(|| program.to_path_buf())
+}
+
 /// Whether AlwaysBot's command is in the tool's hooks file.
 pub fn is_on(tool: Tool) -> bool {
     fs::read_to_string(tool.file()).is_ok_and(|text| text.contains(&format!("{MARK}{}", tool.id())))
+}
+
+/// Whether the tool runs AlwaysBot's command: Codex notes in its settings
+/// which hooks the user trusts, and skips the others without a word. `None`
+/// when that cannot be told.
+pub fn is_trusted(tool: Tool) -> Option<bool> {
+    let file = match tool {
+        Tool::Codex => tool.file(),
+        Tool::Antigravity => return None,
+    };
+    let hooks = serde_json::from_str(&fs::read_to_string(&file).ok()?).ok()?;
+    let settings = match fs::read_to_string(file.with_file_name("config.toml")) {
+        Ok(text) => text.parse().ok()?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => toml::Table::new(),
+        Err(_) => return None,
+    };
+    trusts(&hooks, &settings)
+}
+
+fn trusts(hooks: &Value, settings: &toml::Table) -> Option<bool> {
+    // One event stands for all: Codex asks about them together. It names a
+    // hook by its file, event and place.
+    let groups = hooks["hooks"]["Stop"].as_array()?;
+    let ours = |hook: &Value| hook["command"].as_str().is_some_and(|c| c.contains(MARK));
+    let (group, hook) = groups.iter().enumerate().find_map(|(at, group)| {
+        let inside = group["hooks"].as_array()?.iter().position(ours)?;
+        Some((at, inside))
+    })?;
+    let end = format!("hooks.json:stop:{group}:{hook}");
+    let state = settings
+        .get("hooks")
+        .and_then(|hooks| hooks.get("state")?.as_table());
+    let noted = state.and_then(|state| state.iter().find(|(name, _)| name.ends_with(&end)));
+    Some(noted.is_some_and(|(_, note)| {
+        note.get("trusted_hash").is_some()
+            && note.get("enabled").and_then(toml::Value::as_bool) != Some(false)
+    }))
 }
 
 /// Adds AlwaysBot's command to the tool's hooks file, or takes it out.
@@ -618,11 +664,17 @@ fn read(file: &Path) -> Option<Heard> {
 }
 
 /// The sessions of `tool` that are still there, as far as can be told. What
-/// was kept of the others is deleted.
-pub fn heard(home: &Path, tool: Tool, now: i64) -> Vec<Heard> {
+/// was kept of the others is deleted. An idle one stays for as long as a
+/// session is `open` in its folder.
+pub fn heard(home: &Path, tool: Tool, open: &[Running], now: i64) -> Vec<Heard> {
     let mut out = Vec::new();
     for file in files(home, tool) {
-        match read(&file).filter(|heard| is_there(heard, now)) {
+        let stays = |heard: &Heard| {
+            let idle = heard.state().0 == Doing::Idle;
+            let open = || open.iter().any(|one| same(&one.folder, &heard.folder));
+            is_there(heard, now) || (idle && open())
+        };
+        match read(&file).filter(stays) {
             Some(heard) => out.push(heard),
             None => {
                 let _ = fs::remove_file(file);
@@ -736,6 +788,32 @@ mod tests {
 "#;
 
     #[test]
+    fn codex_says_which_hooks_it_trusts() {
+        let ours = changed(
+            THEIRS,
+            Tool::Codex,
+            Some("/x/alwaysbot agents heard codex || exit 0"),
+        );
+        let hooks: Value = serde_json::from_str(&ours.unwrap().unwrap()).unwrap();
+        let settings = |at: &str, more: &str| {
+            format!(
+                "[hooks.state.\"/h/.codex/hooks.json:stop:{at}\"]\ntrusted_hash = \"x\"\n{more}"
+            )
+            .parse::<toml::Table>()
+            .unwrap()
+        };
+        assert_eq!(trusts(&hooks, &toml::Table::new()), Some(false));
+        // The first is the user's own.
+        assert_eq!(trusts(&hooks, &settings("0:0", "")), Some(false));
+        assert_eq!(trusts(&hooks, &settings("1:0", "")), Some(true));
+        assert_eq!(
+            trusts(&hooks, &settings("1:0", "enabled = false")),
+            Some(false)
+        );
+        assert_eq!(trusts(&json!({}), &toml::Table::new()), None);
+    }
+
+    #[test]
     fn on_windows_the_command_suits_cmd_and_powershell() {
         assert_eq!(
             command_on_windows(Tool::Codex, r"C:\Apps\alwaysbot.exe"),
@@ -839,7 +917,7 @@ mod tests {
                 event[key] = value.clone();
             }
             hear(home, Tool::Codex, &event, at).unwrap();
-            let mut all = heard(home, Tool::Codex, at);
+            let mut all = heard(home, Tool::Codex, &[], at);
             assert!(all.len() < 2);
             all.pop()
         };
@@ -883,7 +961,7 @@ mod tests {
                 event["agent_id"] = helper.into();
             }
             hear(home, Tool::Codex, &event, 5).unwrap();
-            let heard = heard(home, Tool::Codex, 5).pop().unwrap();
+            let heard = heard(home, Tool::Codex, &[], 5).pop().unwrap();
             let (doing, wants) = heard.state();
             (doing, wants.to_string())
         };
@@ -922,7 +1000,7 @@ mod tests {
                 });
             }
         });
-        let all = heard(home.path(), Tool::Codex, 5);
+        let all = heard(home.path(), Tool::Codex, &[], 5);
         assert_eq!(all[0].helpers.len(), 16);
     }
 
@@ -935,7 +1013,7 @@ mod tests {
                 "rootConversationId": "root", "workspacePaths": ["/home/a/api"],
                 "cwd": "/", "fullyIdle": idle});
             hear(home, Tool::Antigravity, &event, at).unwrap();
-            let all = heard(home, Tool::Antigravity, at);
+            let all = heard(home, Tool::Antigravity, &[], at);
             assert_eq!(all.len(), 1);
             assert_eq!(all[0].folder, "/home/a/api");
             all[0].state().0
@@ -951,7 +1029,7 @@ mod tests {
         assert_eq!(tell("Stop", "root", false, 4), Doing::Working);
         assert_eq!(tell("Stop", "helper", true, 4), Doing::Idle);
         // Nothing says that it was closed.
-        assert_eq!(heard(home, Tool::Antigravity, 4 + IDLE_FOR).len(), 0);
+        assert_eq!(heard(home, Tool::Antigravity, &[], 4 + IDLE_FOR).len(), 0);
         let stop = json!({"hookEventName": "Stop"});
         assert_eq!(Tool::Antigravity.reply(&stop), "{\"decision\":\"stop\"}");
     }
