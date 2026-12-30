@@ -1334,6 +1334,27 @@
 
   // ---- Chat
 
+  // Whether the bot is answering, listening or speaking.
+  const atWork = () => busy || stoppable || playing || Boolean(bot?.talking);
+
+  // Puts the chat away after the minutes chosen in Settings, as its close
+  // button does. Not while the bot is at work, something waits for the
+  // user's answer, or the user has written something and not sent it.
+  const autoHide = window.attachAutoHide({
+    area: panel,
+    isOpen: () => chatOpen,
+    isNeeded: () =>
+      atWork() ||
+      speaking ||
+      streaming !== null ||
+      questions.size > 0 ||
+      question.waiting() ||
+      holdingItem !== null ||
+      resize !== null ||
+      input.value.trim() !== "",
+    hide: closeChat,
+  });
+
   function openChat() {
     if (chatOpen) return;
     if (view?.aloft) {
@@ -1354,6 +1375,7 @@
     showPanel();
     // Open at the newest line, where the bot is talking now.
     logView.jump();
+    autoHide.touch();
     input.focus();
   }
 
@@ -1482,7 +1504,11 @@
     openChat();
   });
 
+  // What comes on the chat's channel and is no part of the conversation.
+  const ASIDE = new Set(["timers", "now_playing", "noticed"]);
+
   function showChat(event) {
+    if (!ASIDE.has(event.kind)) autoHide.touch();
     switch (event.kind) {
       case "you":
         streaming = null;
@@ -1747,6 +1773,7 @@
   }
 
   function showFace(next) {
+    const worked = atWork();
     bot = next;
     const nowPlaying = voicePlaying(next);
     if (nowPlaying !== playing) {
@@ -1786,6 +1813,8 @@
     stopButton.hidden = !stoppable;
     pet.title = stoppable ? "Click to stop" : "Click to talk, drag to carry";
     sendButton.textContent = busy ? "Stop" : "Send";
+    // The minutes count from when the bot is done.
+    if (worked || atWork()) autoHide.touch();
   }
 
   // ---- The mouse: a click opens the chat, a drag carries the pet.
@@ -2208,6 +2237,11 @@
       placePanel();
     })
     .catch((error) => console.error("pet_chat_height_saved", error));
+
+  listen("pet-chat-auto-hide", (event) => autoHide.set(event.payload));
+  invoke("pet_chat_auto_hide")
+    .then(autoHide.set)
+    .catch((error) => console.error("pet_chat_auto_hide", error));
 
   invoke("character")
     .then(useCharacter)

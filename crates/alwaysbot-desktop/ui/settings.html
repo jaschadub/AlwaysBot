@@ -281,6 +281,18 @@
           </p>
         </fieldset>
         <fieldset>
+          <legend>Its chat</legend>
+          <label for="pet_chat_hide_minutes">
+            Hide the chat after <output id="pet_chat_hide_value" for="pet_chat_hide_minutes"></output>
+          </label>
+          <input id="pet_chat_hide_minutes" type="range" min="0" max="30" step="1" />
+          <p class="hint">
+            Closes the pet's chat once nothing has happened in it for this long. It stays while the
+            bot is answering or waiting for your answer, and while you have something typed and not
+            sent. Click the pet to open it again, with the same conversation. 0 leaves it open.
+          </p>
+        </fieldset>
+        <fieldset>
           <legend>Where it lives</legend>
           <label for="pet_monitor">Monitor</label>
           <input id="pet_monitor" type="text" list="pet_monitors" maxlength="64" spellcheck="false" />

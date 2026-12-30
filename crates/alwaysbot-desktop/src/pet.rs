@@ -2058,6 +2058,17 @@ pub fn pet_chat_height_saved(link: State<'_, PetLink>) -> Option<i32> {
     height
 }
 
+/// After how many quiet minutes the page puts the chat away; 0 is never.
+#[tauri::command]
+pub fn pet_chat_auto_hide() -> u8 {
+    crate::load_config().map_or(0, |(_, config)| config.bot.pet_chat_minutes())
+}
+
+/// Tells the pet's page after how many quiet minutes to put the chat away.
+pub fn tell_chat_auto_hide(app: &AppHandle, minutes: u8) {
+    let _ = app.emit_to(LABEL, "pet-chat-auto-hide", minutes);
+}
+
 /// Remembers the chat's height in a file of its own, like the mode below:
 /// a window size is not configuration, and older builds should not see it.
 fn remember_chat_height(home: &std::path::Path, height: Option<i32>) {

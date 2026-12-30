@@ -52,6 +52,13 @@ screen). The pet holds still while the chat is open or while it listens or
 answers. Drag the handle on the chat's edge to make it taller; double-click
 the handle for the usual size.
 
+The chat stays open until you close it. To have it close by itself, set
+**Hide the chat after** on the Pet tab to 1 to 30 minutes. The minutes count
+from the last thing that happened in it: a message, a key, a click or the
+pointer moving over it. It never closes while the bot is answering, listening
+or waiting for your answer, or while you have something typed and not sent.
+Click the pet to open it again, with the same conversation.
+
 What it shows while you talk:
 
 | You see | Meaning |
@@ -224,6 +231,7 @@ All on the settings window's **Pet** tab, or under `[bot]` in
 | Sweating | Sweating while the computer works hard | `pet_sweat` |
 | Music and video | Dancing to music, watching videos | `pet_music`, `pet_video` |
 | Touch commands | The gestures above | `pet_gestures` |
+| Hide the chat after | Closes the pet's chat after 1 to 30 minutes without use; 0 leaves it open | `pet_chat_hide_minutes` (default 0) |
 | Easter eggs in the chat | Playful requests such as "flip a coin" | `easter_eggs` |
 
 The chat's light or dark look and accent color follow the face window

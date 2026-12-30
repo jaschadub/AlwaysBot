@@ -918,6 +918,7 @@ fn save_settings(
         .tell(Input::Placement(config.pet.clone()));
     app.state::<PetLink>()
         .tell(Input::Gestures(config.bot.pet_gestures));
+    pet::tell_chat_auto_hide(&app, config.bot.pet_chat_minutes());
     Ok(switched)
 }
 
@@ -2245,6 +2246,7 @@ fn main() {
             pet::pet_ready,
             pet::pet_vanished,
             pet::pet_chat,
+            pet::pet_chat_auto_hide,
             pet::pet_chat_height,
             pet::pet_chat_height_saved,
             pet::character,
