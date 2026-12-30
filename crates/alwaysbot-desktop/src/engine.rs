@@ -2416,6 +2416,19 @@ pub async fn run(
             }
             continue;
         }
+        // Something said out loud was answered here, without the brain (the
+        // canvas, music, a reminder): the voice side is done with it too,
+        // or the bot would look as if it still thinks.
+        if turn.is_none()
+            && hearing.is_none()
+            && briefing.is_none()
+            && answering.is_none()
+            && finding.is_none()
+        {
+            if let Some(link) = voice.as_mut() {
+                link.settled();
+            }
+        }
         // Facts learned in the reply now running say whether it was typed
         // or said.
         memory.set_learning(if spoken_turn {
@@ -6318,6 +6331,48 @@ mod tests {
         assert!(faces.iter().any(|f| f.mood == "thinking"));
         assert!(faces.last().unwrap().voice.as_ref().unwrap().muted);
         assert_eq!(bench.memory.recent_turns(10).unwrap().len(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_spoken_request_answered_without_the_brain_ends_the_thinking() {
+        // Said out loud, and typed back only while do-not-disturb is on.
+        for quiet in [false, true] {
+            for heard in ["Show canvas.", "what have you done today?"] {
+                let mut bench = bench();
+                bench.config.voice.silence_seconds = 0.2;
+                let takes = Duration::from_millis(100);
+                let (link, microphone, synth) = link(&bench, heard, takes);
+                let updates = play_with(&bench, &Stuck, Some(link), |send| async move {
+                    let mut request = spoken_request().into_iter();
+                    microphone
+                        .send(VoiceInput::Frame(request.next().unwrap()))
+                        .ok()
+                        .unwrap();
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    if quiet {
+                        send.send(Command::ToggleDnd).unwrap();
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                    for frame in request {
+                        microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
+                    }
+                    tokio::time::sleep(Duration::from_millis(1000)).await;
+                    send.send(Command::Quit).unwrap();
+                })
+                .await;
+                let chat = chat(&updates);
+                assert!(
+                    chat.iter().any(|e| matches!(e, ChatEvent::Bot { .. })),
+                    "{heard}: {chat:?}"
+                );
+                assert_eq!(synth.said().is_empty(), quiet, "{heard}");
+                let faces = faces(&updates);
+                assert!(faces.iter().any(|f| f.mood == "listening"), "{heard}");
+                let last = faces.last().unwrap();
+                assert_ne!(last.mood, "thinking", "{heard}, quiet: {quiet}");
+                assert!(!last.stoppable, "{heard}, quiet: {quiet}");
+            }
+        }
     }
 
     /// Understands each utterance as the next of its lines.
