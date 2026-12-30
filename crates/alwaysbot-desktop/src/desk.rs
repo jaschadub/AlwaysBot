@@ -228,6 +228,27 @@ impl Hyprland {
         stream.read_to_string(&mut answer)?;
         Ok(answer)
     }
+
+    /// Every window it lists.
+    fn clients(&self) -> Result<Value, String> {
+        self.ask("j/clients")
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .ok_or("Hyprland did not list its windows.".to_string())
+    }
+
+    /// Asks for something, in the classic form and, if it is not
+    /// understood, in the Lua one: with a Lua configuration (the only kind
+    /// from 0.57 on), Hyprland reads what follows `dispatch` as Lua.
+    fn dispatch(&self, [classic, lua]: &[String; 2]) -> Result<(), String> {
+        if self.ask(classic).map_err(|e| e.to_string())?.trim() == "ok" {
+            return Ok(());
+        }
+        match self.ask(lua).map_err(|e| e.to_string())?.trim() {
+            "ok" => Ok(()),
+            answer => Err(format!("Hyprland said: {answer}")),
+        }
+    }
 }
 
 impl Desk for Hyprland {
@@ -628,27 +649,13 @@ pub fn pin_own_window(kind: Pinning, title: &str, on: bool) -> Result<(), String
     match kind {
         Pinning::Hyprland => {
             let hyprland = Hyprland::find().ok_or("Hyprland did not answer.")?;
-            let clients: Value = hyprland
-                .ask("j/clients")
-                .ok()
-                .and_then(|text| serde_json::from_str(&text).ok())
-                .ok_or("Hyprland did not list its windows.")?;
+            let clients = hyprland.clients()?;
             let Some(requests) = hyprland_pin_requests(&clients, own_pid, title, on) else {
                 return Err("Hyprland does not list the Info Sheet yet.".to_string());
             };
-            for [classic, lua] in requests {
-                let answer = hyprland.ask(&classic).map_err(|e| e.to_string())?;
-                if answer.trim() == "ok" {
-                    continue;
-                }
-                // With a Lua configuration (the only kind from 0.57 on),
-                // Hyprland reads what follows `dispatch` as Lua.
-                let answer = hyprland.ask(&lua).map_err(|e| e.to_string())?;
-                if answer.trim() != "ok" {
-                    return Err(format!("Hyprland said: {}", answer.trim()));
-                }
-            }
-            Ok(())
+            requests
+                .iter()
+                .try_for_each(|request| hyprland.dispatch(request))
         }
         Pinning::Sway => {
             let sway = Sway::find().ok_or("Sway did not answer.")?;
@@ -665,6 +672,82 @@ pub fn pin_own_window(kind: Pinning, title: &str, on: bool) -> Result<(), String
     }
 }
 
+/// Whether our own window with this title lies in a tile, as Hyprland or
+/// Sway says; `None` on other desktops. A window they do not list yet lies
+/// in none.
+pub fn own_window_tiled(title: &str) -> Option<bool> {
+    let own_pid = i64::from(std::process::id());
+    if let Some(hyprland) = Hyprland::find() {
+        let clients = hyprland.clients().unwrap_or_default();
+        let client = hyprland_client(&clients, own_pid, title);
+        return Some(client.is_some_and(|client| client["floating"].as_bool() == Some(false)));
+    }
+    let tree = Sway::find()?.tree().unwrap_or_default();
+    Some(sway_tiled(&tree, own_pid, title, false).unwrap_or(false))
+}
+
+/// Puts our own window with this title into a tile on Hyprland or Sway.
+pub fn tile_own_window(title: &str) -> Result<(), String> {
+    let own_pid = i64::from(std::process::id());
+    if let Some(hyprland) = Hyprland::find() {
+        let clients = hyprland.clients()?;
+        let requests = hyprland_client(&clients, own_pid, title)
+            .and_then(hyprland_address)
+            .map(hyprland_tile_request)
+            .ok_or("Hyprland does not list the window.")?;
+        return hyprland.dispatch(&requests);
+    }
+    let sway = Sway::find().ok_or("This desktop does not let apps tile a window.")?;
+    let command = format!("{} floating disable", sway_criteria(own_pid, title));
+    let answer = sway
+        .send(I3_RUN_COMMAND, &command)
+        .map_err(|e| e.to_string())?;
+    if answer[0]["success"].as_bool() == Some(true) {
+        Ok(())
+    } else {
+        Err("Sway did not tile the window.".to_string())
+    }
+}
+
+fn hyprland_client<'a>(clients: &'a Value, own_pid: i64, title: &str) -> Option<&'a Value> {
+    clients.as_array()?.iter().find(|client| {
+        client["pid"].as_i64() == Some(own_pid) && client["title"].as_str() == Some(title)
+    })
+}
+
+/// Only an address as Hyprland writes it goes into a request.
+fn hyprland_address(client: &Value) -> Option<&str> {
+    let address = client["address"].as_str()?;
+    let digits = address.strip_prefix("0x")?;
+    digits
+        .chars()
+        .all(|c| c.is_ascii_hexdigit())
+        .then_some(address)
+}
+
+/// In the classic form and in the Lua one.
+fn hyprland_tile_request(address: &str) -> [String; 2] {
+    [
+        format!("dispatch settiled address:{address}"),
+        format!(
+            r#"dispatch hl.dsp.window.float({{ action = "off", window = "address:{address}" }})"#
+        ),
+    ]
+}
+
+/// Whether our window with this title is among the tiled ones below `node`.
+fn sway_tiled(node: &Value, own_pid: i64, title: &str, floating: bool) -> Option<bool> {
+    if node["pid"].as_i64() == Some(own_pid) && node["name"].as_str() == Some(title) {
+        return Some(!floating);
+    }
+    [("nodes", floating), ("floating_nodes", true)]
+        .into_iter()
+        .find_map(|(key, floating)| {
+            let mut children = node[key].as_array().into_iter().flatten();
+            children.find_map(|child| sway_tiled(child, own_pid, title, floating))
+        })
+}
+
 /// What to ask Hyprland so our window with this title ends up pinned or
 /// not: nothing when it already is, `None` when it is not listed. Its
 /// `pin` toggles and works only on floating windows. Each request comes in
@@ -675,14 +758,8 @@ fn hyprland_pin_requests(
     title: &str,
     on: bool,
 ) -> Option<Vec<[String; 2]>> {
-    let client = clients.as_array()?.iter().find(|client| {
-        client["pid"].as_i64() == Some(own_pid) && client["title"].as_str() == Some(title)
-    })?;
-    let address = client["address"].as_str()?;
-    // Only an address as Hyprland writes it goes into a request.
-    if !address.starts_with("0x") || !address[2..].chars().all(|c| c.is_ascii_hexdigit()) {
-        return None;
-    }
+    let client = hyprland_client(clients, own_pid, title)?;
+    let address = hyprland_address(client)?;
     let mut requests = Vec::new();
     if client["pinned"].as_bool().unwrap_or(false) == on {
         return Some(requests);
@@ -709,12 +786,18 @@ fn hyprland_pin_requests(
 /// Sway keeps floating windows above tiled ones; sticky keeps it on every
 /// workspace.
 fn sway_pin_command(own_pid: i64, title: &str, on: bool) -> String {
+    let state = if on { "enable" } else { "disable" };
+    let window = sway_criteria(own_pid, title);
+    format!("{window} floating enable, sticky {state}")
+}
+
+/// Names our window with this title in a Sway command.
+fn sway_criteria(own_pid: i64, title: &str) -> String {
     let title: String = title
         .chars()
         .filter(|c| c.is_alphanumeric() || *c == ' ')
         .collect();
-    let state = if on { "enable" } else { "disable" };
-    format!("[pid={own_pid} title=\"^{title}$\"] floating enable, sticky {state}")
+    format!("[pid={own_pid} title=\"^{title}$\"]")
 }
 
 // --------------------------------------------------------------------- X11
@@ -1383,6 +1466,24 @@ mod tests {
         )
         .unwrap();
         assert_eq!(hyprland_pin_requests(&odd, 7, "Info Sheet", true), None);
+    }
+
+    #[test]
+    fn our_window_is_found_in_a_tile_or_out_of_it() {
+        let tree = serde_json::json!({"nodes": [{
+            "nodes": [
+                {"pid": 9, "name": "AlwaysBot canvas"},
+                {"nodes": [{"pid": 7, "name": "AlwaysBot canvas"}]},
+            ],
+            "floating_nodes": [{"nodes": [{"pid": 7, "name": "Info Sheet"}]}],
+        }]});
+        assert_eq!(sway_tiled(&tree, 7, "AlwaysBot canvas", false), Some(true));
+        assert_eq!(sway_tiled(&tree, 7, "Info Sheet", false), Some(false));
+        assert_eq!(sway_tiled(&tree, 8, "Info Sheet", false), None);
+        let request = hyprland_tile_request("0xab");
+        assert_eq!(request[0], "dispatch settiled address:0xab");
+        let odd = serde_json::json!({"address": "0x1;dispatch exit"});
+        assert_eq!(hyprland_address(&odd), None);
     }
 
     #[test]

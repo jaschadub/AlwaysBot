@@ -161,6 +161,10 @@ pub struct BotConfig {
     /// while on.
     #[serde(skip_serializing_if = "is_on")]
     pub info_sheet: bool,
+    /// A tiling desktop, such as Hyprland or Sway, may tile the canvas.
+    /// Off, it floats there. Left out of the file while off.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub canvas_tiling: bool,
     /// How big the pet is drawn: small, medium (the character's own size)
     /// or large. Left out of the file while medium; a size from a newer
     /// build counts as medium.
@@ -264,6 +268,7 @@ impl Default for BotConfig {
             pet_video: true,
             pet_gestures: true,
             info_sheet: true,
+            canvas_tiling: false,
             pet_size: crate::roam::PetSize::Medium,
             moves: Vec::new(),
             move_lines: Vec::new(),

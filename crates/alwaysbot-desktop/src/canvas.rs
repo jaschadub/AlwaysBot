@@ -42,8 +42,10 @@ use crate::engine::{ChatEvent, Command};
 pub mod items;
 pub mod music;
 pub mod panels;
+pub mod tiling;
 
 const LABEL: &str = "canvas";
+const TITLE: &str = "AlwaysBot canvas";
 /// How often a sheet being written is drawn again.
 const DRAW_EVERY: Duration = Duration::from_millis(90);
 /// Samples of the processor kept for its line.
@@ -283,13 +285,19 @@ pub fn open(app: &AppHandle) {
         .map(|paths| WindowSize::load(&paths.home))
         .unwrap_or_default()
         .clamped(work);
-    let built = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("canvas.html".into()))
+    let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("canvas.html".into()))
         .title("AlwaysBot canvas")
-        .inner_size(size.width, size.height)
+        .inner_size(size.width, size.height);
+    let window = if tiling::on_opening() {
+        window.min_inner_size(tiling::SMALLEST.0, tiling::SMALLEST.1)
+    } else {
         // As for the Info Sheet: a window that is always exactly its own
         // size is floated by tiling desktops, and resized from the page.
-        .min_inner_size(size.width, size.height)
-        .max_inner_size(size.width, size.height)
+        window
+            .min_inner_size(size.width, size.height)
+            .max_inner_size(size.width, size.height)
+    };
+    let built = window
         .resizable(true)
         .maximizable(false)
         .decorations(false)
@@ -1956,7 +1964,11 @@ pub fn canvas_pin(window: tauri::WebviewWindow, on: bool) -> Result<(), String> 
         Pinning::Unavailable => {
             Err("This desktop does not let apps keep a window in front.".to_string())
         }
-        kind => pin_own_window(kind, "AlwaysBot canvas", on),
+        kind => {
+            let tiled = tiling::is_tiled(&window);
+            pin_own_window(kind, TITLE, on)?;
+            tiling::pinned(&window, on, tiled)
+        }
     }
 }
 
@@ -1968,6 +1980,10 @@ pub fn canvas_resize(
     size: Option<WindowSize>,
     done: bool,
 ) -> Result<(), String> {
+    if tiling::is_tiled(&window) {
+        // Its size is the desktop's to choose.
+        return Ok(());
+    }
     let usual = size.is_none();
     let size = size
         .unwrap_or_default()
@@ -1976,11 +1992,10 @@ pub fn canvas_resize(
     if usual {
         into_sight(&window, size);
     }
-    if done {
-        let paths = Paths::discover().map_err(|e| e.to_string())?;
-        if let Err(e) = size.save(&paths.home) {
-            eprintln!("could not remember the canvas's size: {e}");
-        }
+    if done && tiling::is_on() {
+        tiling::settle(&window, size, true);
+    } else if done {
+        size.remember();
     }
     Ok(())
 }
@@ -2054,6 +2069,22 @@ impl WindowSize {
     fn save(&self, home: &std::path::Path) -> std::io::Result<()> {
         std::fs::write(home.join(SIZE_FILE), serde_json::to_string(self)?)
     }
+
+    /// Saves it; a failure only costs remembering it.
+    fn remember(&self) {
+        let saved = Paths::discover()
+            .map_err(|e| e.to_string())
+            .and_then(|paths| self.save(&paths.home).map_err(|e| e.to_string()));
+        if let Err(e) = saved {
+            eprintln!("could not remember the canvas's size: {e}");
+        }
+    }
+
+    /// Whether a window of this size is `width` by `height`, give or take
+    /// what a fractional scale rounds away.
+    fn is_about(&self, width: f64, height: f64) -> bool {
+        (self.width - width).abs() <= 2.0 && (self.height - height).abs() <= 2.0
+    }
 }
 
 #[cfg(test)]
@@ -2125,6 +2156,9 @@ mod tests {
         };
         assert_eq!(tiny.clamped(None).width, 400.0);
         assert_eq!(tiny.clamped(None).height, 764.0);
+        // A tile of another size is not taken for the size asked for.
+        assert!(size.is_about(1299.2, 901.0));
+        assert!(!size.is_about(1300.0, 1040.0));
     }
 
     #[test]

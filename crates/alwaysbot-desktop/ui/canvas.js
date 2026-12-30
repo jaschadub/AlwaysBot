@@ -1141,6 +1141,32 @@
     }
   });
 
+  // In a tile the page fills its window, and the desktop does the resizing.
+  async function fillTile() {
+    const { tiled } = await invoke("canvas_tile").catch(() => ({ tiled: false }));
+    root.classList.toggle("tiled", tiled);
+    if (tiled) unpinned();
+  }
+  function unpinned() {
+    pinned = false;
+    pin.setAttribute("aria-pressed", false);
+  }
+  let asking = null;
+  for (const event of ["resize", "focus"]) {
+    window.addEventListener(event, () => {
+      clearTimeout(asking);
+      asking = setTimeout(fillTile, 60);
+    });
+  }
+  // The window was put up anew, as it is when the setting changes.
+  listen("canvas-window", () => {
+    unpinned();
+    fillTile();
+  });
+  fillTile();
+  // The desktop may not have placed the window yet.
+  setTimeout(fillTile, 600);
+
   // The window's top left corner stays put while it is resized, so the
   // pointer's place in the page is the new size. One request at a time.
   for (const edge of document.querySelectorAll(".edge")) {

@@ -77,6 +77,19 @@ front, so the button is hidden there; GNOME's window menu (Alt+Space) has
 way. If your desktop tiles it anyway, use the same rules with the title
 `AlwaysBot canvas`.
 
+**Tiling the canvas.** The canvas can be tiled like any other window, for example on a workspace of
+its own. Turn on **Let a tiling desktop tile the canvas** in Settings, under
+**Look** (`canvas_tiling = true` under `[bot]`). It is off by default. A canvas
+that is open moves into a tile when you save.
+
+- The desktop chooses the size, and the sheets move to fit. The canvas's own
+  resize handles are gone while it is tiled; use your desktop's resize keys.
+- Drag it by its bar where the desktop moves tiled windows that way.
+- 📌 lifts it out of its tile, in front and on every workspace. Pressing it
+  again puts it back.
+- Float it with your desktop's own key and it has its handles again. The size
+  you drag it to there is remembered, and never the size of a tile.
+
 Copy buttons put text on the clipboard through the window itself, and
 where that is blocked through `wl-copy` (Wayland) or `xclip` (X11), so
 install `wl-clipboard` if copying fails.

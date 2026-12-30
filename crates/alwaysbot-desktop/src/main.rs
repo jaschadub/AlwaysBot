@@ -918,6 +918,7 @@ fn save_settings(
         .tell(Input::Placement(config.pet.clone()));
     app.state::<PetLink>()
         .tell(Input::Gestures(config.bot.pet_gestures));
+    canvas::tiling::changed(&app, &config);
     Ok(switched)
 }
 
@@ -2283,6 +2284,7 @@ fn main() {
             canvas::canvas_close,
             canvas::canvas_pin,
             canvas::canvas_resize,
+            canvas::tiling::canvas_tile,
             canvas::items::canvas_shape,
             canvas::items::canvas_export
         ])
