@@ -1416,6 +1416,22 @@ th:last-child {
 .log li button:hover {
   background: var(--well);
 }
+.log .acts {
+  display: flex;
+  gap: 6px;
+  padding: 0 4px 7px 10px;
+}
+.log .acts[hidden] {
+  display: none;
+}
+.log .acts button {
+  width: auto;
+  padding: 3px 9px;
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  font-size: 0.86em;
+  user-select: none;
+}
 .log .top {
   display: flex;
   align-items: baseline;
@@ -1962,6 +1978,22 @@ th[aria-sort="descending"] button::after {
     0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent),
     0 10px 30px var(--shade);
 }
+#event-menu {
+  position: fixed;
+  z-index: 100000;
+  display: grid;
+  min-width: 150px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent),
+    0 10px 30px var(--shade);
+}
+#event-menu[hidden] {
+  display: none;
+}
+#event-menu button,
 #menu button {
   padding: 7px 10px;
   border: 0;

@@ -19,10 +19,25 @@ window.attachAbout = ({ input, form, invoke, listen, trouble }) => {
   chip.append(title, off);
   form.before(chip);
 
+  // One event of a log is shown whole: it is all that goes along.
+  const event = document.createElement("q");
+  const goes = document.createElement("small");
+  chip.append(event, goes);
+
   function about(next) {
     sheet = next;
     chip.hidden = !next;
-    title.textContent = next ? `About ${next.title}` : "";
+    chip.classList.toggle("event", Boolean(next?.event));
+    title.textContent = next ? `About ${next.event ? "this event in " : ""}${next.title}` : "";
+    event.hidden = !next?.event;
+    event.textContent = next?.event ?? "";
+    event.scrollTop = 0;
+    goes.hidden = !next?.event;
+    goes.textContent = !next?.event
+      ? ""
+      : next.to
+        ? `Sending takes this event, and nothing else of the log, to ${next.to}.`
+        : "Only this event goes to the brain on this computer.";
   }
   off.addEventListener("click", () => {
     about(null);
@@ -47,9 +62,9 @@ window.attachAbout = ({ input, form, invoke, listen, trouble }) => {
       invoke("send", { text }).catch((error) => console.error("send", error));
       return;
     }
-    const { id } = sheet;
+    const asked = sheet;
     about(null);
-    invoke("canvas_ask", { id, text }).catch((error) => {
+    invoke("canvas_ask", { id: asked.id, text, event: asked.event ?? null }).catch((error) => {
       trouble(String(error));
       if (!input.value) input.value = text;
     });
