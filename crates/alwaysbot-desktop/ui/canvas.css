@@ -1238,6 +1238,12 @@ button[aria-pressed="true"] {
 .trend p {
   margin: 0;
 }
+/* One line for every point, so the plot stays put while the pointer reads it. */
+.trend .read {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .trend .read strong {
   font-size: 1.25em;
   font-variant-numeric: tabular-nums;
