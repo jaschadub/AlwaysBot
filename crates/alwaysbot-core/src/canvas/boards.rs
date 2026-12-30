@@ -155,6 +155,15 @@ impl Boards {
         if small.is_empty() || !(on_canvas || open || says_canvas) {
             return None;
         }
+        // A kanban board is something on a canvas board, also when one of
+        // these happens to be called that.
+        let turns = [
+            "switch", "go", "back", "change", "take", "rename", "call", "remove", "delete", "get",
+            "move", "send",
+        ];
+        if !turns.contains(&small[0].as_str()) && super::item::maker::kanban_asked(text).is_some() {
+            return None;
+        }
         let sure = on_canvas || says_canvas;
         self.which(&small)
             .or_else(|| self.rename(&written, &small))
