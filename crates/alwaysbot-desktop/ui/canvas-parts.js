@@ -1256,11 +1256,53 @@
     return `rgb(${from.map((n, i) => Math.round(n + (to[i] - n) * share)).join(" ")})`;
   }
 
-  function weather() {
+  // Each kind of alert has its own shape, so that it is told without color.
+  const ALERTS = {
+    warning: ["M16 3.5L30 28H2Z", "M16 12v8M16 24v.1"],
+    watch: ["M16 5L28 26.5H4Z", "M16 13v6.5M16 23v.1"],
+    advisory: ["M16 2.5L29.5 16 16 29.5 2.5 16Z", "M16 9.5v8M16 22v.1"],
+    statement: ["M16 3a13 13 0 1 0 .01 0Z", "M16 15v8M16 9.5v.1"],
+  };
+  function sign(kind) {
+    const picture = svg("svg", { viewBox: "0 0 32 32", class: "sign", "aria-hidden": "true" });
+    const [shape, mark] = ALERTS[kind];
+    picture.append(svg("path", { class: "shape", d: shape }), svg("path", { class: "mark", d: mark }));
+    return picture;
+  }
+
+  // The mark of a button that opens the browser.
+  function outward() {
+    const picture = svg("svg", { viewBox: "0 0 16 16", class: "out", "aria-hidden": "true" });
+    picture.append(svg("path", { d: "M6 3.5H3.5v9h9V10M9 3h4v4M13 3L7.5 8.5" }));
+    return picture;
+  }
+
+  function weather(id, tools) {
     const node = el("div", "weather");
     // Which hour is looked at outlives fresh numbers.
     let at = null;
     let shown = "";
+    let ending = null;
+
+    function alerts(list) {
+      const box = el("ul", "alerts");
+      box.setAttribute("aria-label", "Official weather alerts");
+      for (const alert of list) {
+        const row = el("li");
+        const open = el("button", alert.kind);
+        open.type = "button";
+        open.title = `Read the alert at ${new URL(alert.link).host}`;
+        const words = el("span", "words");
+        words.append(el("strong", "", alert.name));
+        const more = [alert.when, alert.from].filter(Boolean).join(" · ");
+        words.append(el("span", "faint", more));
+        open.append(sign(alert.kind), words, outward());
+        open.addEventListener("click", () => tools.link(alert.link));
+        row.append(open);
+        box.append(row);
+      }
+      return box;
+    }
 
     function top(card) {
       const box = el("div", `now ${card.look}${card.night ? " night" : ""}`);
@@ -1272,6 +1314,14 @@
       if (card.high !== null) more.push(`High ${degrees(card.high)}`);
       if (card.low !== null) more.push(`Low ${degrees(card.low)}`);
       words.append(big, el("p", "say", card.sky), el("p", "more", more.join(" · ")));
+      if (card.radar) {
+        const radar = el("button", "radar", "Radar");
+        radar.type = "button";
+        radar.title = "Open the National Weather Service's radar map";
+        radar.append(outward());
+        radar.addEventListener("click", () => tools.link(card.radar));
+        words.append(radar);
+      }
       box.append(words, sky(card.look, card.night));
       if (card.note) box.append(el("p", "note", card.note));
       return box;
@@ -1437,23 +1487,35 @@
       return box;
     }
 
-    return {
-      node,
-      update({ card }) {
-        const key = JSON.stringify(card);
-        if (key === shown) return;
-        shown = key;
-        const held = node.contains(document.activeElement);
-        const left = el("div", "ahead");
-        if (card.hours.length > 1) left.append(hours(card));
-        if (card.sun) left.append(daylight(card.sun));
-        node.replaceChildren(top(card));
-        if (left.children.length) node.append(left);
-        if (card.days.length) node.append(days(card));
-        if (card.facts.length) node.append(facts(card.facts));
-        if (held) node.querySelector(".plot")?.focus();
-      },
-    };
+    function update({ card }) {
+      // An alert leaves when it is over, also when the weather could not be
+      // fetched again since.
+      const now = Date.now() / 1000;
+      const active = card.alerts.filter((alert) => alert.over === null || alert.over > now);
+      clearTimeout(ending);
+      const next = Math.min(...active.map((alert) => alert.over ?? Infinity)) - now;
+      if (next < Infinity) {
+        ending = setTimeout(() => node.isConnected && update({ card }), Math.min(next + 1, 3600) * 1000);
+      }
+      const key = JSON.stringify([card, active.length]);
+      if (key === shown) return;
+      shown = key;
+      const held = node.contains(document.activeElement);
+      const button = document.activeElement?.closest?.("button")?.textContent;
+      const left = el("div", "ahead");
+      if (card.hours.length > 1) left.append(hours(card));
+      if (card.sun) left.append(daylight(card.sun));
+      node.replaceChildren(...(active.length ? [alerts(active)] : []), top(card));
+      if (card.alerts_note) node.append(el("p", "unsure", card.alerts_note));
+      if (left.children.length) node.append(left);
+      if (card.days.length) node.append(days(card));
+      if (card.facts.length) node.append(facts(card.facts));
+      if (!held) return;
+      const same = button && [...node.querySelectorAll("button")].find((b) => b.textContent === button);
+      (same || node.querySelector(".plot"))?.focus();
+    }
+
+    return { node, update };
   }
 
   function body(root, tools) {

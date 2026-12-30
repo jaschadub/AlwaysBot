@@ -127,7 +127,7 @@ pub struct Place {
 }
 
 /// Ways to end a request that is for the canvas.
-const ENDS: &[&str] = &[
+pub(super) const ENDS: &[&str] = &[
     "on the canvas",
     "onto the canvas",
     "to the canvas",
@@ -152,6 +152,11 @@ pub fn understand(text: &str, place: Place) -> Option<Ask> {
             | "put it back" | "take it back" | "never mind" | "revert" => return Some(Ask::Undo),
             _ => {}
         }
+    }
+    // Only the canvas has kanban boards, so one asked for in the chat opens
+    // it. A brain would say that there is no such thing.
+    if let Some(wish) = maker::kanban_asked(text) {
+        return Some(Ask::Item(wish));
     }
     // "… on the canvas" adds nothing to a wish for an item.
     if let Some(wish) = maker::asked(&without_end(text), place.on_canvas)

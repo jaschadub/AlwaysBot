@@ -6,6 +6,7 @@ use chrono::{NaiveDate, NaiveDateTime};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::alerts::{self, Alert};
 use super::feeds::Fetched;
 use super::surface::{Slot, MAX_LABEL};
 use super::{cut, feeds};
@@ -71,6 +72,16 @@ pub struct Card {
     pub days: Vec<Day>,
     pub facts: Vec<Fact>,
     pub sun: Option<Sun>,
+    /// Official alerts, the most pressing first.
+    #[serde(default)]
+    pub alerts: Vec<Alert>,
+    /// Why there may be more alerts than are shown; empty when they were
+    /// read, so that a card never passes for one without alerts.
+    #[serde(default)]
+    pub alerts_note: String,
+    /// The weather service's radar map of the place; empty for none.
+    #[serde(default)]
+    pub radar: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -141,6 +152,7 @@ impl Card {
         if self.hours.len() > MAX_HOURS
             || self.days.len() > MAX_DAYS
             || self.facts.len() > MAX_FACTS
+            || self.alerts.len() > alerts::MOST
         {
             return Err("there are too many entries");
         }
@@ -156,6 +168,7 @@ impl Card {
         let sun = self.sun.iter().flat_map(|s| [&s.rise, &s.set]);
         let long = |text: &String, most: usize| text.chars().count() > most;
         if long(&self.note, MAX_NOTE)
+            || long(&self.alerts_note, MAX_NOTE)
             || std::iter::once(&self.sky)
                 .chain(hours)
                 .chain(days)
@@ -172,7 +185,10 @@ impl Card {
         if self.facts.iter().any(|f| f.turn.is_some_and(|t| t > 360)) {
             return Err("a direction is out of range");
         }
-        Ok(())
+        if !alerts::is_radar(&self.radar) {
+            return Err("the radar does not link to its weather service");
+        }
+        self.alerts.iter().try_for_each(Alert::check)
     }
 
     /// The card in Markdown, for copying and for asking about it.
@@ -187,6 +203,20 @@ impl Card {
             now += &format!(", feels like {}", degrees(feels));
         }
         let mut out = vec![format!("**{now}**")];
+        let seconds = chrono::Utc::now().timestamp();
+        let alerts: Vec<String> = self
+            .alerts
+            .iter()
+            .filter(|alert| !alert.is_over(seconds))
+            .map(Alert::line)
+            .collect();
+        if !alerts.is_empty() {
+            out.push("\nOfficial weather alerts:\n".to_string());
+            out.extend(alerts);
+        }
+        if !self.alerts_note.is_empty() {
+            out.push(format!("\n{}", self.alerts_note));
+        }
         if !self.note.is_empty() {
             out.push(format!("\n{}", self.note));
         }
@@ -434,9 +464,9 @@ fn note(ahead: &[Ahead], gusts: f64, write: &Writer) -> String {
     said
 }
 
-/// The weather at `place` from Open-Meteo's `answer`. Whatever the answer
-/// leaves out is left off the card.
-pub fn card(answer: &Value, place: &str, system: System, hours: Hours) -> Result<Fetched, String> {
+/// The weather from Open-Meteo's `answer`. Whatever the answer
+/// leaves out is left off the card. Its alerts are for the caller to add.
+pub fn card(answer: &Value, system: System, hours: Hours) -> Result<Card, String> {
     let write = Writer { system, hours };
     let current = &answer["current"];
     let now = |key: &str| current[key].as_f64();
@@ -605,7 +635,7 @@ pub fn card(answer: &Value, place: &str, system: System, hours: Hours) -> Result
     };
 
     let of_today = |key: &str| daily(key, 0).map(|n| write.degrees(n));
-    let card = Card {
+    Ok(Card {
         scale: if system.fahrenheit() {
             Scale::F
         } else {
@@ -623,12 +653,26 @@ pub fn card(answer: &Value, place: &str, system: System, hours: Hours) -> Result
         days,
         facts,
         sun,
-    };
-    let title = cut(&format!("Weather in {place}"), MAX_LABEL);
-    Ok(Fetched {
-        title: Some(title.clone()),
-        items: vec![(title, Slot::Weather { card })],
+        alerts: Vec::new(),
+        alerts_note: String::new(),
+        radar: String::new(),
     })
+}
+
+impl Card {
+    /// The card as the sheet about `place`.
+    pub fn fetched(self, place: &str) -> Fetched {
+        let title = cut(&format!("Weather in {place}"), MAX_LABEL);
+        Fetched {
+            title: Some(title.clone()),
+            items: vec![(
+                title,
+                Slot::Weather {
+                    card: Box::new(self),
+                },
+            )],
+        }
+    }
 }
 
 #[cfg(test)]
@@ -667,13 +711,9 @@ mod tests {
     }
 
     fn drawn(answer: &Value, system: System, hours: Hours) -> Card {
-        let fetched = card(answer, "Oslo", system, hours).unwrap();
-        assert_eq!(fetched.title.as_deref(), Some("Weather in Oslo"));
-        let [(_, Slot::Weather { card })] = &fetched.items[..] else {
-            panic!("{fetched:?}")
-        };
+        let card = card(answer, system, hours).unwrap();
         card.check().unwrap();
-        card.clone()
+        card
     }
 
     #[test]
@@ -727,13 +767,52 @@ mod tests {
         assert_eq!(uk.facts[4].value, "1013 hPa");
     }
 
+    fn alert(link: &str) -> Alert {
+        Alert {
+            kind: alerts::Kind::Watch,
+            name: "Flood Watch".to_string(),
+            when: "until 5 PM".to_string(),
+            from: "National Weather Service".to_string(),
+            link: link.to_string(),
+            over: Some(i64::MAX),
+        }
+    }
+
+    #[test]
+    fn alerts_are_in_its_words_until_they_are_over() {
+        let mut card = drawn(&answer(), System::Metric, Hours::Twelve);
+        let page = "https://forecast.weather.gov/MapClick.php";
+        let mut gone = alert(page);
+        gone.name = "Tornado Warning".to_string();
+        gone.over = Some(0);
+        card.alerts = vec![alert(page), gone];
+        card.alerts_note = alerts::UNREAD.to_string();
+        card.check().unwrap();
+        let text = card.lines().join("\n");
+        assert!(text.contains(&format!(
+            "- [Flood Watch]({page}) until 5 PM (National Weather Service)\n"
+        )));
+        assert!(
+            text.contains(alerts::UNREAD) && !text.contains("Tornado"),
+            "{text}"
+        );
+        // A card written before there were alerts is still read.
+        let mut old = serde_json::to_value(&card).unwrap();
+        let old = old.as_object_mut().unwrap();
+        old.remove("alerts");
+        old.remove("alerts_note");
+        old.remove("radar");
+        let old: Card = serde_json::from_value(json!(old)).unwrap();
+        assert!(old.alerts.is_empty());
+    }
+
     #[test]
     fn what_is_missing_is_left_off() {
         let bare = json!({"current": {"temperature_2m": 3.0, "weather_code": 0}});
         let small = drawn(&bare, System::Metric, Hours::Twelve);
         assert_eq!(small.note, "");
         assert!(small.hours.is_empty() && small.days.is_empty() && small.facts.is_empty());
-        assert!(card(&json!({}), "Oslo", System::Metric, Hours::Twelve).is_err());
+        assert!(card(&json!({}), System::Metric, Hours::Twelve).is_err());
         // The sun does not rise.
         let mut polar = answer();
         polar["daily"]["sunset"] = polar["daily"]["sunrise"].clone();
@@ -785,9 +864,13 @@ mod tests {
         sure.days[0].chance = Some(101);
         let mut long = good.clone();
         long.facts[0].detail = "x".repeat(500);
+        let mut elsewhere = good.clone();
+        elsewhere.alerts = vec![alert("https://example.com/")];
+        let mut map = good.clone();
+        map.radar = "https://example.com/".to_string();
         let mut many = good;
         many.hours = vec![many.hours[0].clone(); 500];
-        for card in [hot, sure, long, many] {
+        for card in [hot, sure, long, elsewhere, map, many] {
             assert!(card.check().is_err());
         }
     }

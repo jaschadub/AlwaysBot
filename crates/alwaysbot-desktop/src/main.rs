@@ -919,6 +919,7 @@ fn save_settings(
     app.state::<PetLink>()
         .tell(Input::Gestures(config.bot.pet_gestures));
     canvas::tiling::changed(&app, &config);
+    pet::tell_chat_auto_hide(&app, config.bot.pet_chat_minutes());
     Ok(switched)
 }
 
@@ -2246,6 +2247,7 @@ fn main() {
             pet::pet_ready,
             pet::pet_vanished,
             pet::pet_chat,
+            pet::pet_chat_auto_hide,
             pet::pet_chat_height,
             pet::pet_chat_height_saved,
             pet::character,

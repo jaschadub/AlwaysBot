@@ -79,7 +79,9 @@ open it. Other items can read the same list: "a pie chart of my expenses".
 
 ![A kanban board of a task file, next to a card with two sources](images/canvas-kanban.png)
 
-"Kanban board for the garden" starts an empty one with columns of its own.
+"Make me a kanban board" starts an empty one, in the canvas's box or in the
+chat, also while the canvas is closed. "Kanban board for the garden with To do,
+Growing and Done" names it and its columns.
 Type a card under a column and drag it along. With a card selected, the arrow
 keys move it and **Delete** takes it off. It is kept in `lists/` too.
 

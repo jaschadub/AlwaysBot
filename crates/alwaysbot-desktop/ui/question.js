@@ -105,6 +105,7 @@
         draw();
       },
       asked,
+      waiting: () => open !== null,
       // Another card is gone: the open question is held up again.
       restore() {
         if (open) draw();

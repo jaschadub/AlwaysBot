@@ -195,6 +195,9 @@ pub struct Settings {
     /// How big the pet is drawn: small, medium or large.
     #[serde(default = "medium")]
     pub pet_size: String,
+    /// After how many quiet minutes the pet's chat hides; 0 is never.
+    #[serde(default)]
+    pub pet_chat_hide_minutes: u8,
     /// Light, dark or `system` (as the desktop is set).
     #[serde(default = "system")]
     pub theme: String,
@@ -1218,6 +1221,7 @@ impl Settings {
             info_sheet: config.bot.info_sheet,
             canvas_tiling: config.bot.canvas_tiling,
             pet_size: config.bot.pet_size.as_str().to_string(),
+            pet_chat_hide_minutes: config.bot.pet_chat_minutes(),
             theme: config.bot.theme.as_str().to_string(),
             accent: config.bot.accent.clone(),
             sheet: config.bot.sheet.clone(),
@@ -1452,6 +1456,11 @@ impl Settings {
         next.bot.canvas_tiling = self.canvas_tiling;
         next.bot.pet_size = PetSize::parse(self.pet_size.trim())
             .ok_or_else(|| format!("'{}' is not small, medium or large", self.pet_size))?;
+        let most = alwaysbot_core::config::MAX_CHAT_HIDE_MINUTES;
+        if self.pet_chat_hide_minutes > most {
+            return Err(format!("hiding the chat must be after 0 to {most} minutes"));
+        }
+        next.bot.pet_chat_hide_minutes = self.pet_chat_hide_minutes;
 
         next.bot.theme = look::ThemeChoice::parse(self.theme.trim())
             .ok_or_else(|| format!("'{}' is not light, dark or system", self.theme))?;
@@ -2131,12 +2140,26 @@ mod tests {
         reject(|s| s.clock = "36h".to_string(), "auto, 12h or 24h");
         reject(|s| s.pet_activity = 0, "activity");
         reject(|s| s.pet_activity = 6, "activity");
+        reject(|s| s.pet_chat_hide_minutes = 31, "0 to 30 minutes");
         reject(
             |s| s.pet_size = "huge".to_string(),
             "small, medium or large",
         );
         reject(|s| s.quiet_hours = "late".to_string(), "22:00-07:00");
         reject(|s| s.quiet_hours = "25:00-07:00".to_string(), "time of day");
+    }
+
+    #[test]
+    fn the_chat_hides_after_the_chosen_minutes_or_never() {
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        assert_eq!(settings.pet_chat_hide_minutes, 0);
+        settings.pet_chat_hide_minutes = 5;
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.bot.pet_chat_hide_minutes, 5);
+        // More than the slider goes to, written by hand.
+        config.bot.pet_chat_hide_minutes = 200;
+        assert_eq!(Settings::from_config(&config).pet_chat_hide_minutes, 30);
     }
 
     #[test]

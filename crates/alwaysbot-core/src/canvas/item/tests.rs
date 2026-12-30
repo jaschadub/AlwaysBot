@@ -854,3 +854,98 @@ fn a_brain_can_use_the_new_pieces() {
     let bad = r#"{"name": "x", "source": {"from": "rates", "quotes": "EUR"}, "pieces": [{"kind": "log"}]}"#;
     assert!(maker::read(bad).is_err(), "rates cannot be logged to");
 }
+
+#[test]
+fn a_kanban_board_comes_however_it_is_asked_for() {
+    use crate::canvas::{
+        ask::{understand, Ask, Place},
+        boards::Boards,
+    };
+    // One of the canvas's own boards may be called that, too.
+    let boards = Boards {
+        names: vec!["Home".into(), "Work".into(), "Kanban".into()],
+        open: 0,
+    };
+    // In the canvas's box, in the chat, and in the chat with it closed.
+    let places = [(true, true), (false, true), (false, false)];
+    for (text, name) in [
+        ("kanban", "Kanban board"),
+        ("kanban board", "Kanban board"),
+        ("new kanban", "Kanban board"),
+        ("make me a kanban", "Kanban board"),
+        ("make a kanban card", "Kanban board"),
+        ("create a kanban board", "Kanban board"),
+        ("add a kanban board", "Kanban board"),
+        ("set up a kanban board", "Kanban board"),
+        ("i'd like a kanban board", "Kanban board"),
+        ("can you make me a kanban board?", "Kanban board"),
+        ("Hey Pixel, make me a kanban board please", "Kanban board"),
+        ("put a kanban board on the canvas", "Kanban board"),
+        ("make a kan-ban board", "Kanban board"),
+        ("make a trello style board", "Kanban board"),
+        ("create a kanban board for work", "Work"),
+        ("make me a personal kanban board", "Personal"),
+        ("make a kanban board to track my tasks", "Tasks"),
+        ("kanban board of my tasks", "Tasks"),
+        ("make a kanban board with three columns", "Kanban board"),
+    ] {
+        for (on_canvas, open) in places {
+            assert_eq!(boards.understand(text, on_canvas, open), None, "{text}");
+            let place = Place {
+                on_canvas,
+                open,
+                trying: false,
+            };
+            let Some(Ask::Item(wish)) = understand(text, place) else {
+                panic!("{text} {place:?}")
+            };
+            assert_eq!(maker::quick(&wish).expect(text).name, name, "{text}");
+        }
+    }
+    // Cards from somewhere are for the brain to find, as an item.
+    let closed = Place::default();
+    let issues = "make a kanban board of my GitHub issues";
+    assert!(matches!(understand(issues, closed), Some(Ask::Item(_))));
+    // Not a wish for one.
+    for text in [
+        "what is a kanban board",
+        "how do i make a kanban board",
+        "do i need a kanban board?",
+        "kanban is a method",
+        "tell me about kanban boards",
+        "add a card to my kanban board",
+        "build a kanban app in react",
+        "make a plan for a kanban board",
+        "show my records as a kanban board",
+    ] {
+        assert_eq!(understand(text, closed), None, "{text}");
+    }
+    let box_ = Place {
+        on_canvas: true,
+        open: true,
+        trying: false,
+    };
+    assert_eq!(understand("as a kanban board", box_), None);
+    // The canvas's own boards are still told what to do.
+    for text in ["switch to kanban", "remove the kanban board"] {
+        assert!(boards.understand(text, true, true).is_some(), "{text}");
+    }
+}
+
+#[test]
+fn a_kanban_boards_columns_are_the_ones_named() {
+    let lanes = |text: &str| maker::quick(text).expect(text).pieces[0].lanes.clone();
+    for text in [
+        "make a kanban board with 3 columns: Ideas, Doing, Done",
+        "kanban board with columns for ideas, doing and done",
+        "build me a kanban board that has ideas, doing, and done",
+        "kanban: ideas, doing, done",
+    ] {
+        assert_eq!(lanes(text), ["Ideas", "Doing", "Done"], "{text}");
+    }
+    assert_eq!(
+        lanes("kanban board with four columns"),
+        ["To do", "Doing", "Review", "Done"]
+    );
+    assert!(lanes("kanban board").is_empty());
+}

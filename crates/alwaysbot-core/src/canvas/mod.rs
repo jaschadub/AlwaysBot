@@ -11,7 +11,8 @@
 //!   its load, the calendar or the reminders, with no brain involved.
 //! * [`feeds`] makes sheets that keep fetching: the weather, a GitHub
 //!   repository's issues, and what a read-only MCP tool answers.
-//! * [`weather`] is the weather card, out of the forecast.
+//! * [`weather`] is the weather card, out of the forecast, and [`alerts`]
+//!   the official warnings on it.
 //! * [`item`] is what the user designs themselves: a recipe of ready-made
 //!   pieces and where their data comes from.
 //! * [`logs`] reads logs into events: when, how bad, who, and what.
@@ -24,6 +25,7 @@
 //! * [`ask`] reads what the user wants of the canvas from their words.
 
 pub mod agents;
+pub mod alerts;
 pub mod ask;
 pub mod board;
 pub mod boards;

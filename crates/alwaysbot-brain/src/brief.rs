@@ -98,6 +98,9 @@ pub struct Live {
     pub tool_timeout: Duration,
     pub geocoding_url: String,
     pub forecast_url: String,
+    /// Official alerts, for the canvas's weather card.
+    pub us_alerts_url: String,
+    pub canada_alerts_url: String,
 }
 
 impl Live {
@@ -108,6 +111,8 @@ impl Live {
             tool_timeout: Duration::from_secs(TOOL_SECONDS),
             geocoding_url: "https://geocoding-api.open-meteo.com/v1/search".to_string(),
             forecast_url: "https://api.open-meteo.com/v1/forecast".to_string(),
+            us_alerts_url: "https://api.weather.gov/".to_string(),
+            canada_alerts_url: "https://api.weather.gc.ca/".to_string(),
         }
     }
 }
@@ -542,32 +547,35 @@ pub(crate) async fn open_meteo(live: &Live, place: &str) -> Result<Weather, Stri
         ),
         ("forecast_days", "1"),
     ];
-    let (answer, name) = forecast(live, place, &wanted).await?;
-    brief::parse_weather(&answer, &name)
+    let (answer, town) = forecast(live, place, &wanted).await?;
+    brief::parse_weather(&answer, &town.name)
 }
 
 /// Open-Meteo's answer to what is `wanted` of it, by its own names, at
-/// `place`, and the place's name.
+/// `place`, and the town that is. Coordinates have no zone and no country.
 pub(crate) async fn forecast(
     live: &Live,
     place: &str,
     wanted: &[(&str, &str)],
-) -> Result<(Value, String), String> {
+) -> Result<(Value, Town), String> {
     let client = weather_client()?;
-    let (latitude, longitude, name) = match brief::coordinates(place) {
-        Some((lat, lon)) => (lat, lon, place.trim().to_string()),
-        None => {
-            let town = find_town(live, &client, place).await?;
-            (town.latitude, town.longitude, town.name)
-        }
+    let town = match brief::coordinates(place) {
+        Some((latitude, longitude)) => Town {
+            latitude,
+            longitude,
+            name: place.trim().to_string(),
+            zone: String::new(),
+            country: String::new(),
+        },
+        None => find_town(live, &client, place).await?,
     };
     let mut url = url::Url::parse(&live.forecast_url).map_err(|e| e.to_string())?;
     url.query_pairs_mut()
-        .append_pair("latitude", &latitude.to_string())
-        .append_pair("longitude", &longitude.to_string())
+        .append_pair("latitude", &town.latitude.to_string())
+        .append_pair("longitude", &town.longitude.to_string())
         .append_pair("timezone", "auto")
         .extend_pairs(wanted);
-    Ok((get_json(&client, url).await?, name))
+    Ok((get_json(&client, url).await?, town))
 }
 
 fn weather_client() -> Result<reqwest::Client, String> {

@@ -91,7 +91,8 @@ fn understand(text: &str, place: Place, may_name_a_tool: bool) -> Option<Ask> {
     if let Some(wish) = boards.understand(text, place.on_canvas, place.open) {
         return Some(Ask::Board(wish));
     }
-    if place.on_canvas || place.open || may_name_a_tool {
+    let kanban = text.to_lowercase().contains("kanban");
+    if place.on_canvas || place.open || may_name_a_tool || kanban {
         if let Some((board, rest)) = boards.landing(text) {
             // Read as if it were for the canvas, which it is.
             let ask = on_open_board(&format!("{rest} on the canvas"), place, true);

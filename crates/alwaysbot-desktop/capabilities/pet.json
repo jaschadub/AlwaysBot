@@ -47,6 +47,7 @@
     "allow-pet-ready",
     "allow-pet-vanished",
     "allow-pet-chat",
+    "allow-pet-chat-auto-hide",
     "allow-pet-chat-height",
     "allow-pet-chat-height-saved",
     "allow-character",

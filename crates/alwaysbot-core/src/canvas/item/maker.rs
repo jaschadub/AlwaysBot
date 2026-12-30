@@ -472,6 +472,16 @@ pub fn asked(text: &str, on_canvas: bool) -> Option<String> {
         first.first(),
         Some(&("make" | "build" | "create" | "design" | "give" | "want" | "need" | "like"))
     );
+    // "As a kanban board" changes the item in front, and a card for a board
+    // there is, is not a new item.
+    if first.first() == Some(&"as")
+        || (words.contains(&"kanban")
+            && ["to my kanban", "to the kanban"]
+                .iter()
+                .any(|to| lower.contains(to)))
+    {
+        return None;
+    }
     // The thing itself comes early: "make me a card with …", not "make a
     // plan for the budget".
     let thing = first.iter().take(6).position(|w| THINGS.contains(w))?;
@@ -617,54 +627,330 @@ const SMALL: &[&str] = &[
     "sheet", "item", "daily", "simple", "quick",
 ];
 
+/// Ways "kanban" is written, and heard.
+const SPELLINGS: &[&str] = &[
+    "kan ban",
+    "kan-ban",
+    "canban",
+    "can-ban",
+    "can ban board",
+    "kaban board",
+    "kamban",
+    "kanbon",
+    "trello style",
+    "trello-style",
+    "trello like",
+    "trello-like",
+];
+
+/// Words before "kanban" that ask for one.
+const MAKING: &[&str] = &[
+    "make", "build", "create", "design", "give", "want", "need", "like", "add", "start", "set",
+    "open", "show", "put", "generate", "get", "have", "let's", "lets", "new", "draw", "pin",
+    "bring",
+];
+
+/// Words before "kanban" that change nothing.
+const AROUND_KANBAN: &[&str] = &[
+    "a", "an", "the", "my", "me", "i", "i'd", "id", "please", "can", "could", "would", "will",
+    "you", "we", "us", "to", "up", "just", "also", "now", "another", "empty", "simple", "basic",
+    "quick", "blank", "little", "small", "nice", "daily", "hey", "hi", "ok", "okay", "one", "of",
+    "those", "own", "fresh", "out",
+];
+
+/// The text with "kanban" spelled one way, without the "please" and the
+/// punctuation around it, and with nothing said before the request, such
+/// as the bot's name. `None` when it is not about a kanban board.
+fn about_kanban(text: &str) -> Option<String> {
+    let mut text = text.replace('\u{2019}', "'").trim().to_string();
+    // Letters that change length in small ones would shift what is cut.
+    if text.to_lowercase().len() != text.len() {
+        text = text.to_lowercase();
+    }
+    for odd in SPELLINGS {
+        while let Some(at) = text.to_lowercase().find(odd) {
+            let board = if odd.ends_with(" board") {
+                " board"
+            } else {
+                ""
+            };
+            text.replace_range(at..at + odd.len(), &format!("kanban{board}"));
+        }
+    }
+    loop {
+        let cut = text.trim_end_matches(|c: char| c.is_whitespace() || ".!?,;".contains(c));
+        let small = cut.to_lowercase();
+        let ends = [" please", " thanks", " for me", " now", " here"];
+        let ends = ends.iter().chain(crate::canvas::ask::ENDS);
+        let end = ends
+            .filter(|end| small.ends_with(**end))
+            .map(|end| end.len());
+        let len = cut.len() - end.max().unwrap_or(0);
+        if len == text.len() {
+            break;
+        }
+        text.truncate(len);
+    }
+    let small = text.to_lowercase();
+    let at = small.find("kanban")?;
+    // "Hey Pixel, make me …"
+    if let Some(comma) = small[..at].find(',') {
+        if small[..comma].split_whitespace().count() <= 3 {
+            text.replace_range(..=comma, "");
+        }
+    }
+    Some(text.trim().to_string())
+}
+
+/// Whether the words before "kanban" ask for one, and what they call it:
+/// "make me a personal kanban board".
+fn kanban_named(before: &str) -> Option<String> {
+    let words: Vec<&str> = before.split_whitespace().collect();
+    let small: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
+    let known = |w: &String| MAKING.contains(&w.as_str()) || AROUND_KANBAN.contains(&w.as_str());
+    // "Add a card to my kanban board" is about one there is, and "do I
+    // need a kanban board" is a question.
+    let to_one = small.windows(2).any(|two| {
+        matches!(two[0].as_str(), "to" | "of")
+            && !MAKING.contains(&two[1].as_str())
+            && two[1] != "those"
+    }) || small.last().is_some_and(|w| w == "to" || w == "of");
+    let made = small.iter().position(|w| MAKING.contains(&w.as_str()));
+    let own = small.iter().rposition(known).map_or(0, |at| at + 1);
+    let plain = small[..own].iter().all(known);
+    let odd = small[own..].iter().any(|w| {
+        !w.chars().all(|c| c.is_alphanumeric() || c == '-')
+            || matches!(
+                w.as_str(),
+                "as" | "is"
+                    | "how"
+                    | "what"
+                    | "why"
+                    | "on"
+                    | "in"
+                    | "for"
+                    | "from"
+                    | "with"
+                    | "about"
+                    | "called"
+                    | "named"
+                    | "and"
+                    | "or"
+                    | "not"
+                    | "no"
+                    | "some"
+                    | "this"
+                    | "that"
+                    | "it"
+                    | "use"
+                    | "using"
+                    | "python"
+                    | "trello"
+                    | "jira"
+                    | "github"
+                    | "notion"
+            )
+    });
+    let long = small.len() - own > if made.is_some() { 3 } else { 0 };
+    (!to_one && plain && !odd && !long).then(|| words[own..].join(" "))
+}
+
+/// The wish in a request for a kanban board, wherever it is said: nothing
+/// else of the bot's is called that. A question about kanban, or one for
+/// some other program, is `None`.
+pub fn kanban_asked(text: &str) -> Option<String> {
+    let text = about_kanban(text)?;
+    if kanban(&text).is_some() {
+        return Some(text);
+    }
+    // One with cards from somewhere, which a brain has to find.
+    let small = text.to_lowercase();
+    let at = small.find("kanban")?;
+    let elsewhere = bare(&small[at..]).iter().any(|w| {
+        matches!(
+            w.as_str(),
+            "app"
+                | "apps"
+                | "website"
+                | "site"
+                | "page"
+                | "component"
+                | "software"
+                | "program"
+                | "script"
+                | "code"
+                | "method"
+                | "system"
+                | "template"
+                | "react"
+                | "vue"
+                | "python"
+                | "rust"
+                | "javascript"
+                | "html"
+                | "css"
+                | "excel"
+                | "markdown"
+                | "trello"
+                | "notion"
+                | "obsidian"
+                | "jira"
+        )
+    });
+    let first = bare(&small[..at]);
+    let asks = first.iter().any(|w| MAKING.contains(&w.as_str()));
+    (asks && !elsewhere && kanban_named(&small[..at]).is_some()).then_some(text)
+}
+
+/// What follows "columns", without the words that only lead to the names.
+/// The number is how many there are to be, when only that is said.
+fn columns(said: &str) -> (&str, Option<usize>) {
+    let numbers = ["two", "three", "four", "five", "six"];
+    let count = |w: &str| {
+        let named = numbers.iter().position(|n| *n == w).map(|at| at + 2);
+        named.or_else(|| w.parse().ok().filter(|n| (2..=6).contains(n)))
+    };
+    let mut rest = said.trim();
+    let (mut number, mut column) = (None, false);
+    while let Some(word) = rest.split_whitespace().next() {
+        let small = word.trim_end_matches([':', ',']).to_lowercase();
+        let lead = match small.as_str() {
+            "columns" | "lanes" | "stages" | "lists" => {
+                column = true;
+                true
+            }
+            "the" | "these" | "my" => !column,
+            "for" | "called" | "named" | "like" | "of" | "are" | "being" => column,
+            _ if !column && number.is_none() => {
+                number = count(&small);
+                number.is_some()
+            }
+            _ => false,
+        };
+        if !lead {
+            break;
+        }
+        rest = rest[word.len()..].trim_start();
+    }
+    // "3 blue ones" was no number of columns.
+    if number.is_some() && !column {
+        return (said.trim(), None);
+    }
+    (rest, number.filter(|_| rest.is_empty()))
+}
+
 /// "A kanban board", "kanban board for the house with To do, Paint, Done".
 fn kanban(wish: &str) -> Option<Item> {
-    let lower = wish.to_lowercase();
-    let at = lower.find("kanban")?;
-    // "… as a kanban board" is about data from somewhere.
-    if bare(&lower[..at])
-        .iter()
-        .any(|w| !SMALL.contains(&w.as_str()))
-    {
-        return None;
-    }
-    let same = lower.len() == wish.len();
-    let rest = if same { &wish[at..] } else { &lower[at..] };
-    let rest = rest["kanban".len()..].trim_start();
-    let rest = rest.strip_prefix("board").unwrap_or(rest).trim();
-    let small = rest.to_lowercase();
-    let (about, lanes) = match small
-        .strip_prefix("with ")
-        .map(|_| 0)
-        .or_else(|| small.find(" with "))
-    {
-        Some(at) => (&rest[..at], rest[at..].trim_start()["with".len()..].trim()),
-        None => (rest, ""),
+    let wish = about_kanban(wish)?;
+    let at = wish.to_lowercase().find("kanban")?;
+    let called = kanban_named(&wish[..at])?;
+    let mut rest = wish[at + "kanban".len()..].trim_start();
+    let first = |text: &str| {
+        let word = text.split_whitespace().next().unwrap_or_default();
+        (word.trim_end_matches(':').to_lowercase(), word.len())
     };
-    let about = ["for ", "about ", "called ", "named "]
-        .iter()
-        .fold(about.trim(), |text, start| {
-            text.strip_prefix(start).unwrap_or(text)
-        });
-    let about = about.trim_matches(|c: char| matches!(c, '"' | '.' | '“' | '”' | ' '));
-    // Where cards are to come from, a brain has to find.
-    if ["of ", "from ", "showing "]
-        .iter()
-        .any(|w| small.starts_with(w))
-        || about.split_whitespace().count() > 6
+    for _ in 0..2 {
+        let (word, len) = first(rest);
+        if !matches!(
+            word.as_str(),
+            "board" | "boards" | "card" | "sheet" | "view" | "item" | "style"
+        ) {
+            break;
+        }
+        rest = rest[len.min(rest.len())..].trim_start();
+    }
+    let small = rest.to_lowercase();
+    let starts = [
+        "with ",
+        "that has ",
+        "which has ",
+        "having ",
+        "that have ",
+        "where ",
+        "columns ",
+    ];
+    let lanes_at = starts.iter().filter_map(|start| {
+        if small.starts_with(start) {
+            return Some((0, start.len()));
+        }
+        // "for things that have to go" names no columns.
+        let inner = ["with ", "that has ", "which has ", "having "].contains(start);
+        let at = small.find(&format!(" {start}")).filter(|_| inner)?;
+        Some((at, start.len() + 1))
+    });
+    let (about, lanes) = match lanes_at.min() {
+        Some((at, len)) => (&rest[..at], &rest[at + len..]),
+        None => match rest.strip_prefix(':') {
+            Some(lanes) => ("", lanes),
+            None => (rest, ""),
+        },
+    };
+    let lead = |word: &str| {
+        matches!(
+            word,
+            "track" | "manage" | "plan" | "organize" | "follow" | "sort" | "handle"
+        )
+    };
+    // What it is for has to be said as such: "kanban is a method" is not.
+    let (word, len) = first(about);
+    let after = about[len..].trim_start();
+    let about = match word.as_str() {
+        "" => "",
+        "for" | "about" | "called" | "named" => after,
+        "to" => {
+            let (verb, len) = first(after);
+            let after = if verb == "keep" {
+                let of = after.to_lowercase().find("track of ")?;
+                &after[of + "track of ".len()..]
+            } else if lead(&verb) {
+                &after[len..]
+            } else {
+                after
+            };
+            let after = after.trim();
+            after.strip_prefix("my ").unwrap_or(after)
+        }
+        // Where other cards are to come from, a brain has to find.
+        "of" => {
+            let what = after.strip_prefix("my ").unwrap_or(after);
+            let own = [
+                "tasks", "task", "todos", "to-dos", "to dos", "work", "projects", "chores",
+                "ideas", "goals", "things", "stuff", "day", "week",
+            ];
+            if !own.contains(&what.to_lowercase().as_str()) {
+                return None;
+            }
+            what
+        }
+        _ => return None,
+    };
+    let about =
+        about.trim_matches(|c: char| matches!(c, '"' | '.' | '\u{201c}' | '\u{201d}' | ' '));
+    let about = if about.is_empty() { &called } else { about };
+    if about.split_whitespace().count() > 6
+        || format!(" {} ", about.to_lowercase()).contains(" from ")
         || lanes.to_lowercase().contains(" from ")
     {
         return None;
     }
-    let lanes: Vec<String> = lanes
-        .trim_start_matches("columns ")
-        .trim_start_matches("the columns ")
-        .trim_end_matches(['.', '!'])
-        .replace(" and ", ",")
-        .split(',')
-        .map(|lane| capital(lane.trim()))
-        .filter(|lane| !lane.is_empty())
-        .collect();
+    let (lanes, number) = columns(lanes);
+    let lanes: Vec<String> = match number {
+        Some(2) => vec!["To do".into(), "Done".into()],
+        Some(3) => Vec::new(),
+        Some(number) => ["Ideas", "To do", "Doing", "Review", "Done", "Later"]
+            .iter()
+            .skip(usize::from(number == 4))
+            .take(number)
+            .map(|lane| (*lane).to_string())
+            .collect(),
+        None => lanes
+            .replace(" and ", ",")
+            .split([',', '/', ';'])
+            .map(|lane| lane.trim().strip_prefix("and ").unwrap_or(lane.trim()))
+            .map(|lane| capital(lane.trim_matches(['"', '.', '\u{201c}', '\u{201d}'])))
+            .filter(|lane| !lane.is_empty())
+            .collect(),
+    };
     if lanes.len() == 1 || lanes.len() > super::MAX_COLUMNS {
         return None;
     }
