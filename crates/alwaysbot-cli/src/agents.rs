@@ -4,6 +4,7 @@
 use std::io::Read;
 
 use alwaysbot_core::agent_hooks::{self, Tool};
+use alwaysbot_core::agent_running;
 use alwaysbot_core::autostart;
 use alwaysbot_core::paths::{tilde, Paths};
 use anyhow::{Context, Result};
@@ -43,7 +44,8 @@ pub fn run(paths: &Paths, action: Action) -> Result<()> {
         Action::List => {
             println!("Claude Code  watched (needs nothing turned on)");
             for tool in Tool::ALL {
-                let state = match (agent_hooks::is_on(tool), tool.is_here()) {
+                let here = tool.is_here() || !agent_running::running(tool).is_empty();
+                let state = match (agent_hooks::is_on(tool), here) {
                     (true, _) => format!("watched, through {}", tilde(&tool.file())),
                     (false, true) => {
                         format!("not watched; `alwaysbot agents watch {}`", tool.id())
@@ -51,18 +53,13 @@ pub fn run(paths: &Paths, action: Action) -> Result<()> {
                     (false, false) => "not found here".to_string(),
                 };
                 println!("{:<11}  {state}", tool.name());
+                sessions(paths, tool);
             }
         }
         Action::Watch { tool } => {
             let tool = Tool::from(tool);
             let exe = std::env::current_exe().context("cannot tell where alwaysbot is")?;
-            let program = autostart::program_for(&exe);
-            // An app started from a menu may not have the terminal's PATH.
-            let program = program
-                .to_str()
-                .filter(|_| program.is_relative())
-                .and_then(autostart::on_path)
-                .unwrap_or(program);
+            let program = agent_hooks::program_at(&autostart::program_for(&exe));
             let command = agent_hooks::command(tool, &program);
             let file = tool.file();
             let changed =
@@ -110,4 +107,31 @@ pub fn heard(paths: &Paths, tool: Which) {
         let _ = agent_hooks::hear(&paths.home, tool, &event, now);
     }
     print!("{}", tool.reply(&event));
+}
+
+/// How many sessions are open and how many of them were heard, which tells
+/// where it is stuck when the canvas does not show one.
+fn sessions(paths: &Paths, tool: Tool) {
+    let on = agent_hooks::is_on(tool);
+    let running = agent_running::running(tool);
+    if on && agent_hooks::is_trusted(tool) == Some(false) {
+        println!(
+            "             {} does not run the hooks yet: restart it and trust them, or type \
+             /hooks there",
+            tool.name()
+        );
+    }
+    let now = chrono::Utc::now().timestamp();
+    let heard = match on {
+        true => agent_hooks::heard(&paths.home, tool, &running, now).len(),
+        false => 0,
+    };
+    if agent_running::CAN_LOOK && (on || !running.is_empty()) {
+        println!(
+            "             sessions open in a terminal: {}, heard from: {heard}",
+            running.len()
+        );
+    } else if on {
+        println!("             sessions heard from: {heard}");
+    }
 }

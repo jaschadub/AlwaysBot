@@ -189,14 +189,20 @@ with those that wait for you on top and a count of them.
   helper, until your next message there. A session counts as working while
   one of its helpers does. Antigravity does not say
   that it waits for a permission: such a session turns "Quiet for 10 min".
-  Idle sessions leave the sheet after two hours.
+  Idle sessions leave the sheet after two hours, unless one is still open in
+  that folder. On Linux and a Mac, a session that has said nothing is listed
+  too, as "Open": AlwaysBot sees the program running and in which folder, but
+  not what it does.
 - **Symbiont:** the agents of the runtime AlwaysBot is set up with, also
   outside ones that report to it. One that has asked for your approval shows
   which tool it wants. Symbiont only tells how it runs an agent, so one that
   is answering a request can still read "Ready".
 
+When Codex or Antigravity is here but not watched, the sheet says so and has
+a **Watch** button, which does the same as `watch` here:
+
 ```sh
-alwaysbot agents list                  # which are watched
+alwaysbot agents list                  # which are watched, and what was heard
 alwaysbot agents watch codex           # or antigravity
 alwaysbot agents unwatch codex
 ```
@@ -205,7 +211,8 @@ alwaysbot agents unwatch codex
 (`~/.codex/hooks.json` or `~/.gemini/config/hooks.json`), behind any hooks of
 yours, and `unwatch` takes it out again. A file it cannot read is left alone.
 Codex asks you to trust the new hooks the next time it starts and does not
-run them before. The command keeps the session's folder, its state and the
+run them before; the sheet tells you while that is still to do. A session that
+was open already has to be closed and started again. The command keeps the session's folder, its state and the
 name of a tool that asks, in AlwaysBot's folder; not what you or the agent
 wrote. Run `unwatch` before you remove AlwaysBot.
 

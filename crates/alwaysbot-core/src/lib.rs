@@ -10,6 +10,7 @@ pub mod agenda;
 pub mod agent_access;
 pub mod agent_calls;
 pub mod agent_hooks;
+pub mod agent_running;
 pub mod agent_session;
 pub mod approval;
 pub mod autostart;
