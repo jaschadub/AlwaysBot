@@ -1,9 +1,11 @@
 //! What the user wants of the canvas, from their words. Read on this
-//! computer. In the chat and by voice only a message that names the canvas
-//! counts, or one that asks for a chart while the canvas is open, so no
-//! ordinary message is taken for one; in the canvas's own
-//! box for adding sheets the short forms do too.
+//! computer, and the same way wherever they are said. While the canvas is
+//! open, "show", "add" or "make" asks for a card in the chat and by voice
+//! as well. There a bare word ("weather") and a question stay with the bot;
+//! typed on the canvas itself, the short forms count too. While it is
+//! closed only a message that names the canvas is for it.
 
+use super::arrange::{self, Arrange};
 use super::boards;
 use super::chart;
 use super::cut;
@@ -46,6 +48,8 @@ pub enum Ask {
     /// The item in front, changed as these words say.
     Shape(String),
     Look(Wish),
+    /// Another size, place or form for the sheet in front, or for all.
+    Arrange(Arrange),
     /// Asked to hide what has to stay in sight.
     MustStay,
     Keep,
@@ -60,6 +64,8 @@ pub enum Ask {
     Board(boards::Wish),
     /// Do this on the board of this name, which opens.
     On(String, Box<Ask>),
+    /// Do this to the sheet of this id and title, which comes to the front.
+    To(String, String, Box<Ask>),
 }
 
 impl Ask {
@@ -105,6 +111,7 @@ impl Ask {
             Ask::Item(_) => "On it.".to_string(),
             Ask::Shape(_) => "Like this?".to_string(),
             Ask::Look(wish) => format!("{}. Keep it?", capital(&wish.words.join(", "))),
+            Ask::Arrange(_) => "Like this.".to_string(),
             Ask::MustStay => "Warnings, permission questions and the microphone's state \
                  always stay in sight."
                 .to_string(),
@@ -114,7 +121,7 @@ impl Ask {
             Ask::CloseSheet => "Closed.".to_string(),
             Ask::RollUp | Ask::RollUpAll => "Rolled up.".to_string(),
             Ask::Board(wish) => wish.line(),
-            Ask::On(_, ask) => ask.line(),
+            Ask::On(_, ask) | Ask::To(_, _, ask) => ask.line(),
         }
     }
 }
@@ -122,9 +129,9 @@ impl Ask {
 /// Where the words were said.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Place {
-    /// In the canvas's own box for adding sheets.
+    /// Typed on the canvas itself.
     pub on_canvas: bool,
-    /// The canvas is in sight, so a chart is meant for it.
+    /// The canvas is in sight, so what is asked to be shown is meant for it.
     pub open: bool,
     /// A look is waiting to be kept.
     pub trying: bool,
@@ -165,11 +172,20 @@ pub fn understand(text: &str, place: Place) -> Option<Ask> {
     if maker::lights_asked(text) {
         return Some(Ask::Item(without_end(text)));
     }
+    let polite = strip_start(
+        &clean,
+        &["please ", "can you ", "could you ", "would you ", "hey "],
+    );
+    let polite = polite.strip_suffix(" please").unwrap_or(polite);
+    // In the chat it has to ask for something to be put up.
+    let shows = place.open && asks_for_a_card(polite);
     // "… on the canvas" adds nothing to a wish for an item.
-    if let Some(wish) = maker::asked(&without_end(text), place.on_canvas)
-        .or_else(|| (place.on_canvas && maker::quick(text).is_some()).then(|| text.to_string()))
+    let bare = without_end(text);
+    let quick = maker::quick(&bare).is_some();
+    if let Some(wish) = maker::asked(&bare, place.on_canvas)
+        .or_else(|| (quick && (named || place.on_canvas || shows)).then(|| bare.clone()))
         .filter(|_| named || place.on_canvas || place.open)
-        .filter(|_| !chart::wanted(text) || maker::quick(text).is_some())
+        .filter(|_| !chart::wanted(text) || quick)
     {
         return Some(match music::wished(&wish) {
             Some(feed) => Ask::Live(feed),
@@ -178,13 +194,8 @@ pub fn understand(text: &str, place: Place) -> Option<Ask> {
         });
     }
     if !named && !place.on_canvas {
-        return (place.open && chart::wanted(text)).then(|| write(text));
+        return place.open.then(|| in_chat(text, polite, shows)).flatten();
     }
-    let polite = strip_start(
-        &clean,
-        &["please ", "can you ", "could you ", "would you ", "hey "],
-    );
-    let polite = polite.strip_suffix(" please").unwrap_or(polite);
     if let Some(ask) = command(polite, place.on_canvas) {
         return Some(ask);
     }
@@ -206,6 +217,9 @@ pub fn understand(text: &str, place: Place) -> Option<Ask> {
     if let Some(ask) = put(wish) {
         return Some(ask);
     }
+    if let Some(arrange) = arrange::understand(wish) {
+        return Some(Ask::Arrange(arrange));
+    }
     match look::understand(text) {
         Some(Said::Look(wish)) => return Some(Ask::Look(wish)),
         Some(Said::MustStay) => return Some(Ask::MustStay),
@@ -219,6 +233,81 @@ pub fn understand(text: &str, place: Place) -> Option<Ask> {
     let request = without_end(text);
     (request.split_whitespace().count() >= 2).then(|| write(&request))
 }
+
+/// Verbs that ask for something to be put up.
+const SHOWING: &[&str] = &[
+    "show ",
+    "add ",
+    "put up ",
+    "put ",
+    "give me ",
+    "make ",
+    "build ",
+    "create ",
+    "pin ",
+    "bring up ",
+    "open ",
+    "start ",
+    "track my ",
+    "log my ",
+];
+
+fn asks_for_a_card(polite: &str) -> bool {
+    SHOWING.iter().any(|verb| polite.starts_with(verb))
+}
+
+/// What a message in the chat wants of the canvas that is open beside it.
+/// What the bot does by itself stays with the bot: "put on some music" and
+/// "show my notes" are not for a sheet.
+fn in_chat(text: &str, polite: &str, shows: bool) -> Option<Ask> {
+    if let Some(arrange) = arrange::understand(polite) {
+        return Some(Ask::Arrange(arrange));
+    }
+    let words: Vec<&str> = polite.split(' ').collect();
+    let says = |all: &[&str]| words.iter().any(|word| all.contains(word));
+    if says(&["sheet", "sheets", "card", "cards"]) {
+        if let Some(ask) = command(polite, true) {
+            return Some(ask);
+        }
+    }
+    if shows {
+        let adds = matches!(
+            words[0],
+            "add" | "make" | "create" | "start" | "put" | "pin"
+        );
+        let ask = live(text, false)
+            .or_else(|| {
+                let seen = matches!(words[0], "show" | "add" | "pin" | "bring");
+                music::asked(text).filter(|_| seen).map(Ask::Live)
+            })
+            .or_else(|| panels::asked(text).map(carded))
+            .or_else(|| {
+                put(polite)
+                    .filter(|ask| adds || !matches!(ask, Ask::Notes(_) | Ask::List(_) | Ask::Last))
+            });
+        if ask.is_some() {
+            return ask;
+        }
+    }
+    if chart::wanted(text) {
+        return Some(write(text));
+    }
+    // "Brighter" alone may be about the lamp.
+    if says(LOOKS) {
+        return match look::understand(text)? {
+            Said::Look(wish) => Some(Ask::Look(wish)),
+            Said::MustStay => Some(Ask::MustStay),
+        };
+    }
+    None
+}
+
+/// Words that say a request is about how the canvas looks.
+const LOOKS: &[&str] = &[
+    "sheet", "sheets", "card", "cards", "text", "font", "letters", "theme", "mode", "colors",
+    "accent", "corners", "contrast", "style", "grid", "charts", "darker", "calmer", "cozier",
+    "roomier", "denser",
+];
 
 fn carded(said: panels::Said) -> Ask {
     match said {
@@ -295,6 +384,8 @@ fn strip_start<'a>(text: &'a str, starts: &[&str]) -> &'a str {
 
 /// Requests about the canvas itself.
 fn command(text: &str, on_canvas: bool) -> Option<Ask> {
+    // People call them either.
+    let text = &text.replace(" cards", " sheets").replace(" card", " sheet");
     let own = [" the canvas", " my canvas", " canvas", " on the canvas"];
     let bare = own
         .iter()
@@ -665,6 +756,81 @@ mod tests {
         assert_eq!(chat("tidy up"), None);
         assert_eq!(bar("tidy up"), Some(Ask::Tidy));
         assert_eq!(bar("roll it up"), Some(Ask::RollUp));
+    }
+
+    fn beside(text: &str) -> Option<Ask> {
+        let place = Place {
+            open: true,
+            ..Place::default()
+        };
+        understand(text, place)
+    }
+
+    #[test]
+    fn beside_the_open_canvas_the_chat_reads_the_same_requests() {
+        for text in [
+            "show eth price",
+            "show me the bitcoin price in euros",
+            "make me a card with my newest records",
+            "track my water",
+            "status lights for nas:22",
+            "show the weather",
+            "add the weather in Lisbon",
+            "show my day",
+            "show a timer",
+            "show cpu and memory",
+            "add a list for the trip",
+            "add a world clock",
+            "show my agents",
+            "tidy the cards",
+            "close this card",
+            "make it bigger",
+            "calmer colors",
+            "bigger text",
+        ] {
+            let asked = beside(text);
+            assert!(asked.is_some(), "{text}");
+            assert_eq!(asked, bar(text), "{text}");
+            if text != "status lights for nas:22" && !text.contains(" me a card") {
+                assert_eq!(chat(text), None, "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn beside_the_open_canvas_the_bot_keeps_what_is_its_own() {
+        for text in [
+            "weather",
+            "what's the weather?",
+            "eth price",
+            "timer",
+            "set a timer for ten minutes",
+            "start a timer for 25 minutes",
+            "put on some music",
+            "put music on",
+            "open spotify",
+            "show my notes",
+            "show me that",
+            "add milk to my shopping list",
+            "track my package",
+            "make it brighter",
+            "turn on the light",
+            "undo",
+            "dark",
+            "show me how to bake bread",
+            "make a plan for the garden",
+        ] {
+            assert_eq!(beside(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn saying_where_does_not_send_a_card_to_the_brain() {
+        for text in ["show eth price", "log my water", "eth price"] {
+            let named = format!("{text} on the canvas");
+            assert_eq!(chat(&named), Some(Ask::Item(text.into())), "{named}");
+            assert_eq!(bar(&named), Some(Ask::Item(text.into())), "{named}");
+        }
     }
 
     #[test]

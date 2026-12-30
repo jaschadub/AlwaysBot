@@ -7,29 +7,38 @@
     <link rel="stylesheet" href="canvas.css" />
     <link rel="stylesheet" href="picture.css" />
     <link rel="stylesheet" href="canvas-pieces.css" />
+    <link rel="stylesheet" href="canvas-calm.css" />
   </head>
   <body>
     <div id="frame">
       <header id="bar" data-tauri-drag-region>
         <h1 data-tauri-drag-region>Canvas</h1>
         <nav id="boards" aria-label="Boards" data-tauri-drag-region></nav>
+        <p id="since" role="status" data-tauri-drag-region hidden></p>
         <div id="window">
+          <button id="more" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="More for the canvas" title="Tidy, look and more">⋯</button>
           <button id="pin" type="button" aria-label="Pin the canvas" aria-pressed="false" hidden>📌</button>
-          <button id="close" type="button" aria-label="Close the canvas" title="Close. Your sheets stay. (Esc)">✕</button>
+          <button id="close" type="button" aria-label="Close the canvas" title="Close. Your cards stay. (Esc)">✕</button>
         </div>
         <form id="board" aria-label="Board" hidden>
           <input id="board-name" type="text" maxlength="24" autocomplete="off" spellcheck="false" aria-label="The board's name" />
           <button id="board-yes" type="submit" class="main">Add</button>
           <button id="board-remove" type="button">Remove</button>
         </form>
+        <div id="tools" role="menu" hidden>
+          <button id="tidy" type="button" role="menuitem">Tidy</button>
+          <button id="look-open" type="button" role="menuitem">Look…</button>
+          <button id="all-small" type="button" role="menuitem">Show all small</button>
+          <button id="back" type="button" role="menuitem" hidden>Bring back the last closed card</button>
+          <button id="board-new" type="button" role="menuitem">New board…</button>
+        </div>
       </header>
 
-      <main id="desk" aria-label="Sheets">
+      <main id="desk" aria-label="Cards" tabindex="-1">
         <section id="empty" hidden>
           <h2 id="empty-title">Nothing on the canvas yet</h2>
-          <p>Long answers land here and stay. You can also start with something I know without asking anyone:</p>
-          <div id="starters"></div>
-          <p class="hint">Or say it below: “weather in Lisbon”, or “make me a card with …”. To talk with me, use my chat.</p>
+          <p>Type what you want to see, anywhere here. Or start with one of these:</p>
+          <div id="starters" class="tiles"></div>
         </section>
       </main>
 
@@ -42,23 +51,27 @@
 
       <section id="look" aria-label="Look" hidden></section>
 
-      <div id="strip" role="toolbar" aria-label="Rolled up sheets"></div>
+      <div id="strip" role="toolbar" aria-label="Rolled up cards"></div>
 
       <footer id="ledge">
-        <form id="add-bar">
-          <input id="words" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Add a sheet, like “weather”" aria-label="Add a sheet" title="Such as “weather in Lisbon”, “my agents” or “a list for the trip”" />
-          <button id="pick" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Pick a sheet" title="Pick a sheet">▾</button>
-          <button id="go" type="submit" class="main">Add</button>
-        </form>
+        <button id="pick" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Pick a card" title="Pick a card">+</button>
+        <span id="hint">Type anywhere, or click an empty spot</span>
         <div id="line"><div id="says" role="status" hidden></div></div>
         <button id="stop" type="button" hidden>Stop writing</button>
-        <div id="tools">
-          <button id="tidy" type="button">Tidy</button>
-          <button id="look-open" type="button" aria-expanded="false">Look</button>
-        </div>
         <input id="item-file" type="file" accept=".json,application/json" hidden />
-        <div id="menu" role="menu" hidden></div>
+        <section id="menu" role="dialog" aria-label="Pick a card" hidden>
+          <input id="find" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Find a card, or say what you want" aria-label="Find a card, or say what you want" />
+          <div id="offers"></div>
+        </section>
       </footer>
+
+      <form id="type" aria-label="Say what you want" hidden>
+        <p id="type-about" hidden></p>
+        <input id="words" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" maxlength="2000" aria-label="Say what you want" aria-describedby="means" />
+        <p id="means" role="status"></p>
+        <div id="ideas" role="group" aria-label="Changes to try"></div>
+        <section id="shape" class="shape" aria-label="More ways to change it" hidden></section>
+      </form>
       <div class="edge right" aria-hidden="true"></div>
       <div class="edge bottom" aria-hidden="true"></div>
       <div class="edge corner" title="Drag to resize. Double-click for the usual size." aria-hidden="true"></div>
@@ -79,6 +92,7 @@
     <script src="picture.js"></script>
     <script src="canvas-parts.js"></script>
     <script src="canvas-pieces.js"></script>
+    <script src="canvas-glance.js"></script>
     <script src="canvas.js"></script>
   </body>
 </html>

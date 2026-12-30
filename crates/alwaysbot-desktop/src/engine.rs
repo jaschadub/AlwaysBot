@@ -1057,7 +1057,7 @@ fn about_canvas(
     emit(Update::Canvas(ask.clone()));
     // Which board it goes on is the canvas's to see to.
     let ask = match ask {
-        Ask::On(_, ask) => *ask,
+        Ask::On(_, ask) | Ask::To(_, _, ask) => *ask,
         ask => ask,
     };
     match ask {

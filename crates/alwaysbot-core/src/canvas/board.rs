@@ -18,6 +18,7 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
+use super::arrange::How;
 use super::cut;
 use super::facts::Topic;
 use super::feeds::Feed;
@@ -209,6 +210,15 @@ pub struct Sheet {
     /// The user gave it its size, so it no longer follows its text.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sized: bool,
+    /// Shown in its small form: the one thing to know, or to press.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub small: bool,
+    /// It is small only for want of room, and opens again when there is some.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    tucked: bool,
+    /// The width and height it needs to show everything in full.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full: Option<(f64, f64)>,
     /// Higher lies in front.
     #[serde(default)]
     pub z: u64,
@@ -234,6 +244,28 @@ pub struct Sheet {
 impl Sheet {
     fn transient(&self) -> bool {
         self.busy || self.private
+    }
+
+    /// The least height it is still of use at. Text can scroll; a button
+    /// that is cut off cannot be pressed.
+    fn needs(&self, room: Rect) -> f64 {
+        let whole = match (self.small, self.full, self.place) {
+            (true, ..) => return layout::MIN_HEIGHT,
+            (_, Some((_, h)), _) => h,
+            (_, None, place) => place.map_or(layout::MIN_HEIGHT, |place| place.h),
+        };
+        let reads = matches!(
+            &self.origin,
+            Origin::Bot { .. }
+                | Origin::Program
+                | Origin::You
+                | Origin::Computer { .. }
+                | Origin::Live {
+                    feed: Feed::Log { .. } | Feed::Issues { .. } | Feed::News { .. }
+                }
+        );
+        let part = if reads { 0.6 } else { 1.0 };
+        whole.min(room.h - 2.0 * layout::GAP) * part
     }
 
     /// Its text with the user's edits, for copying and for a note.
@@ -314,6 +346,19 @@ pub struct Board {
     at: usize,
     #[serde(skip)]
     closed: Vec<Closed>,
+}
+
+/// Puts a sheet into its small form, and remembers its size.
+fn fold(sheet: &mut Sheet) {
+    sheet.small = true;
+    if let Some(place) = &mut sheet.place {
+        // One the user sized opens at that size again.
+        if sheet.sized || sheet.full.is_none() {
+            sheet.full = Some((place.w, place.h));
+        }
+        place.w = place.w.min(layout::WIDTH);
+        place.h = layout::MIN_HEIGHT;
+    }
 }
 
 fn is_first(at: &usize) -> bool {
@@ -634,6 +679,9 @@ impl Board {
             place: None,
             moved: false,
             sized: false,
+            small: false,
+            tucked: false,
+            full: None,
             z,
             pinned: false,
             rolled: false,
@@ -883,7 +931,299 @@ impl Board {
                 self.sheets[i].place.get_or_insert(new);
             }
         }
+        self.make_all_fit(room, None);
+    }
+
+    /// Asks for all the height each sheet needs.
+    fn unsqueeze(&mut self, room: Rect) {
+        for sheet in &mut self.sheets {
+            if sheet.small || sheet.moved || sheet.pinned || sheet.rolled {
+                continue;
+            }
+            if let (Some(place), Some((_, h))) = (&mut sheet.place, sheet.full) {
+                place.h = h.min(room.h - 2.0 * layout::GAP).max(layout::MIN_HEIGHT);
+            }
+        }
+    }
+
+    /// Lays the sheets out when all of them get what they need as they are.
+    /// False, with nothing changed, when there is no room for that.
+    fn spread(&mut self, room: Rect) -> bool {
+        let places: Vec<Option<Rect>> = self.sheets.iter().map(|sheet| sheet.place).collect();
+        self.unsqueeze(room);
+        if self.fits(room) {
+            self.lay_out(room);
+            return true;
+        }
+        for (sheet, place) in self.sheets.iter_mut().zip(places) {
+            sheet.place = place;
+        }
+        false
+    }
+
+    /// Lays the sheets out so that none is squeezed until it is of no use:
+    /// when there is no room for them all in full, the ones not used for the
+    /// longest take their small form. `keep` stays as it is.
+    fn make_all_fit(&mut self, room: Rect, keep: Option<&str>) {
+        self.unsqueeze(room);
+        while !self.fits(room) {
+            let oldest = self
+                .sheets
+                .iter_mut()
+                .filter(|s| !s.small && !s.rolled && !s.pinned && !s.moved && !s.busy)
+                .filter(|s| s.place.is_some() && keep != Some(s.id.as_str()))
+                .min_by_key(|s| s.z);
+            match oldest {
+                Some(sheet) => {
+                    fold(sheet);
+                    sheet.tucked = true;
+                }
+                None => break,
+            }
+        }
         self.lay_out(room);
+    }
+
+    /// The window has another size: what would be cut off takes its small
+    /// form, and what was made small for want of room opens again.
+    pub fn fit_room(&mut self, room: Rect) {
+        let (places, crowded) = self.shown(room);
+        let cut = |(sheet, place): (&Sheet, &Option<Rect>)| {
+            let own = sheet.moved || sheet.pinned || sheet.rolled;
+            let short = |place: &Rect| place.h + 1.0 < sheet.needs(room);
+            !own && place.as_ref().is_some_and(short)
+        };
+        if crowded || self.sheets.iter().zip(&places).any(cut) {
+            self.make_all_fit(room, None);
+            return;
+        }
+        let mut tucked: Vec<(u64, usize)> = self
+            .sheets
+            .iter()
+            .enumerate()
+            .filter(|(_, sheet)| sheet.tucked && sheet.small)
+            .map(|(at, sheet)| (sheet.z, at))
+            .collect();
+        tucked.sort_unstable();
+        while let Some((_, at)) = tucked.pop() {
+            let before = self.sheets.clone();
+            let sheet = &mut self.sheets[at];
+            let (w, h) = sheet.full.unwrap_or((layout::WIDTH, 320.0));
+            (sheet.small, sheet.tucked) = (false, false);
+            if let Some(place) = &mut sheet.place {
+                (place.w, place.h) = (w, h.min(room.h - 2.0 * layout::GAP));
+            }
+            if !self.fits(room) {
+                self.sheets = before;
+                return;
+            }
+            self.lay_out(room);
+        }
+    }
+
+    /// Whether every sheet gets the height it needs, side by side.
+    fn fits(&self, room: Rect) -> bool {
+        self.arranged(room).is_some_and(|spots| {
+            let enough = |(at, spot): &(usize, Rect)| spot.h + 1.0 >= self.sheets[*at].needs(room);
+            spots.iter().all(enough)
+        })
+    }
+
+    /// Shows a sheet small, or in full. Opened, it stays where it is if it
+    /// can, and others make room if they must.
+    pub fn set_small(&mut self, id: &str, small: bool, room: Rect) {
+        if !small {
+            self.raise(id);
+        }
+        // Asked for, it stays small when there is room again.
+        if let Some(sheet) = self.sheet_mut(id).filter(|_| small) {
+            sheet.tucked = false;
+        }
+        let taken = self.others(id, room);
+        let Some(sheet) = self.sheet_mut(id).filter(|sheet| sheet.small != small) else {
+            return;
+        };
+        if small {
+            fold(sheet);
+            return;
+        }
+        sheet.small = false;
+        sheet.tucked = false;
+        let Some(place) = sheet.place else {
+            return;
+        };
+        let (w, h) = sheet.full.unwrap_or((layout::WIDTH, 320.0));
+        let h = h.min(room.h - 2.0 * layout::GAP);
+        let own = sheet.moved || sheet.pinned;
+        let free = layout::near((place.x, place.y), w, h, &taken, room);
+        let there = free.filter(|spot| (spot.x - place.x).abs() < layout::MIN_WIDTH);
+        if there.is_none() && !own && self.fit_column(id, h, room, true) {
+            return;
+        }
+        let Some(sheet) = self.sheet_mut(id) else {
+            return;
+        };
+        match free {
+            Some(spot) => sheet.place = Some(spot),
+            None if own => {
+                let open = Rect::new(place.x, place.y, w, h);
+                sheet.place = Some(layout::within(open, room));
+            }
+            None => {
+                sheet.place = Some(Rect { w, h, ..place });
+                self.make_all_fit(room, Some(id));
+            }
+        }
+    }
+
+    /// What the page measured: all of the sheet needs this much. When it did
+    /// not get it, the others make room.
+    pub fn measured(&mut self, id: &str, w: f64, h: f64, room: Rect) {
+        let Some(sheet) = self.sheet_mut(id).filter(|sheet| !sheet.small) else {
+            return;
+        };
+        if !w.is_finite() || !h.is_finite() || sheet.sized {
+            return;
+        }
+        sheet.full = Some((w, h.max(layout::MIN_HEIGHT)));
+        let short = sheet
+            .place
+            .is_some_and(|place| place.h + 1.0 < sheet.needs(room));
+        let own = sheet.moved || sheet.pinned || sheet.rolled;
+        if !short || own || !self.has(id) {
+            return;
+        }
+        // It grows where it is if it can, down and then up.
+        let taken = self.others(id, room);
+        if let Some(sheet) = self.sheet_mut(id) {
+            if let Some(place) = sheet.place {
+                let high = h.min(room.h - 2.0 * layout::GAP).max(layout::MIN_HEIGHT);
+                let lowest = room.y + room.h - layout::GAP - high;
+                let y = place.y.min(lowest).max(room.y);
+                let grown = Rect::new(place.x, y, place.w, high);
+                if layout::is_free(&grown, &taken) {
+                    sheet.place = Some(grown);
+                    return;
+                }
+            }
+        }
+        // Another turns small only when moving them all is no help either.
+        let moved = self.fit_column(id, h, room, false) || self.spread(room);
+        if !moved && !self.fit_column(id, h, room, true) {
+            self.make_all_fit(room, Some(id));
+        }
+    }
+
+    /// Gives a sheet the height `h` by moving only what stands above and
+    /// below it, so that the rest of the canvas stays as the user knows it.
+    /// `fold_others` says whether others there may turn small for it. False, with
+    /// nothing changed, when that column has no room for it.
+    fn fit_column(&mut self, id: &str, h: f64, room: Rect, fold_others: bool) -> bool {
+        let Some(own) = self.sheet(id).and_then(|sheet| sheet.place) else {
+            return false;
+        };
+        let most = room.h - 2.0 * layout::GAP;
+        let mut column: Vec<(usize, Rect)> = Vec::new();
+        let mut rest: Vec<Rect> = Vec::new();
+        for (at, sheet) in self.sheets.iter().enumerate() {
+            let Some(place) = sheet.place.filter(|_| !sheet.rolled) else {
+                continue;
+            };
+            if place.x >= own.x + own.w || own.x >= place.x + place.w {
+                rest.push(place);
+                continue;
+            }
+            if sheet.moved || sheet.pinned {
+                return false;
+            }
+            column.push((at, place));
+        }
+        column.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
+        let gaps = layout::GAP * (column.len() as f64 - 1.0);
+        let is_own = |board: &Self, at: usize| board.sheets[at].id == id;
+        let least = |board: &Self, at: usize, folded: &[usize]| match () {
+            () if is_own(board, at) => h.min(most),
+            () if folded.contains(&at) => layout::MIN_HEIGHT,
+            () => board.sheets[at].needs(room),
+        };
+        let mut folded = Vec::new();
+        let spare = loop {
+            let used: f64 = column.iter().map(|(at, _)| least(self, *at, &folded)).sum();
+            if used + gaps <= most {
+                break most - used - gaps;
+            }
+            let oldest = column
+                .iter()
+                .map(|(at, _)| *at)
+                .filter(|at| !is_own(self, *at) && !folded.contains(at))
+                .filter(|at| !self.sheets[*at].small && !self.sheets[*at].busy)
+                .min_by_key(|at| self.sheets[*at].z);
+            match oldest {
+                Some(at) if fold_others => folded.push(at),
+                _ => return false,
+            }
+        };
+        let (mut y, mut spare) = (room.y + layout::GAP, spare);
+        let mut spots = Vec::new();
+        for (at, place) in column {
+            let least = least(self, at, &folded);
+            let sheet = &self.sheets[at];
+            // One whose text scrolls gets what is left, up to all it needs.
+            let wants = match sheet.small || folded.contains(&at) {
+                true => least,
+                false => sheet.full.map_or(least, |(_, full)| full.min(most)),
+            };
+            let more = (wants - least).clamp(0.0, spare);
+            spare -= more;
+            let spot = Rect::new(place.x, y.round(), place.w, (least + more).round());
+            // A wide one also stands in the next column.
+            if !layout::is_free(&spot, &rest) {
+                return false;
+            }
+            spots.push((at, spot));
+            y += least + more + layout::GAP;
+        }
+        for (at, spot) in spots {
+            let sheet = &mut self.sheets[at];
+            if folded.contains(&at) {
+                fold(sheet);
+                sheet.tucked = true;
+            }
+            sheet.place = Some(spot);
+        }
+        true
+    }
+
+    /// Changes the size or the place of a sheet as the user's words say.
+    pub fn arrange(&mut self, id: &str, how: How, room: Rect) {
+        match how {
+            How::Small => self.set_small(id, true, room),
+            How::Open => self.set_small(id, false, room),
+            How::Pin | How::Unpin => {
+                if let Some(sheet) = self.sheet_mut(id) {
+                    sheet.pinned = how == How::Pin;
+                }
+            }
+            How::Bigger if self.sheet(id).is_some_and(|sheet| sheet.small) => {
+                self.set_small(id, false, room);
+            }
+            how => {
+                let place = self.sheet(id).and_then(|sheet| sheet.place);
+                if let Some(next) = place.and_then(|place| how.moved(place, room)) {
+                    self.put(id, next, room);
+                }
+            }
+        }
+    }
+
+    /// Where the sheets other than `id` are seen.
+    fn others(&self, id: &str, room: Rect) -> Vec<Rect> {
+        self.sheets
+            .iter()
+            .zip(self.shown(room).0)
+            .filter(|(s, _)| s.id != id && !s.rolled)
+            .filter_map(|(_, place)| place)
+            .collect()
     }
 
     /// Lays out anew what the user has not put where it is. With no room
@@ -995,22 +1335,42 @@ impl Board {
         }
     }
 
+    /// The page let a sheet follow the height of its text. It may have
+    /// asked before it heard that the sheet was made small or put elsewhere;
+    /// then the sheet stays as it is now.
+    pub fn follow(&mut self, id: &str, place: Rect, room: Rect) {
+        let Some(sheet) = self.sheet_mut(id).filter(|sheet| !sheet.small) else {
+            return;
+        };
+        let place = layout::clamp(place, room);
+        let same = |was: Rect| (was.x - place.x).abs() < 1.0 && (was.w - place.w).abs() < 1.0;
+        if sheet.place.is_some_and(same) {
+            sheet.place = Some(place);
+        }
+    }
+
     /// Finds a spot of this size for a sheet that has none yet. When none
     /// is free, the open sheets are laid out anew to make room, around the
-    /// ones the user has moved or pinned.
-    pub fn settle(&mut self, id: &str, w: f64, h: f64, room: Rect) {
-        let taken: Vec<Rect> = self
-            .sheets
-            .iter()
-            .zip(self.shown(room).0)
-            .filter(|(s, _)| s.id != id && !s.rolled)
-            .filter_map(|(_, place)| place)
-            .collect();
+    /// ones the user has moved or pinned, some in their small form. `at` is
+    /// where the user typed what made it.
+    pub fn settle(&mut self, id: &str, w: f64, h: f64, at: Option<(f64, f64)>, room: Rect) {
+        let taken = self.others(id, room);
         if let Some(sheet) = self.sheet_mut(id).filter(|s| s.place.is_none()) {
-            let spot = layout::place(w, h, &taken, room);
+            sheet.full = Some((w, h));
+            if sheet.small {
+                let w = w.min(layout::WIDTH);
+                let spot = layout::place(w, layout::MIN_HEIGHT, &taken, room);
+                sheet.place = Some(spot);
+                return;
+            }
+            let there = at
+                .filter(|(x, y)| x.is_finite() && y.is_finite())
+                .and_then(|at| layout::near(at, w, h, &taken, room));
+            let spot = there.unwrap_or_else(|| layout::place(w, h, &taken, room));
             sheet.place = Some(spot);
-            if !layout::is_free(&spot, &taken) {
-                self.lay_out(room);
+            let short = spot.h + 1.0 < sheet.needs(room);
+            if short || !layout::is_free(&spot, &taken) {
+                self.make_all_fit(room, Some(id));
             }
         }
     }
@@ -1306,6 +1666,7 @@ pub fn redact_in(
 /// Takes the sheets a brain wrote off the saved canvas, when the
 /// conversation they came from is erased. Returns how many.
 pub fn wipe_in(folder: &Path) -> std::io::Result<usize> {
+    super::since::wipe_in(folder);
     let _ = std::fs::remove_file(folder.join(super::FILE).with_extension("json.broken"));
     if !folder.join(super::FILE).exists() {
         return Ok(0);
@@ -1340,6 +1701,170 @@ mod tests {
             .unwrap()
     }
 
+    /// Cards of prices, as many as `n`, each needing 300 units.
+    fn full_board(n: usize, room: Rect) -> Board {
+        let mut board = Board::default();
+        for at in 0..n {
+            let mut item = super::super::item::price_chart("ETH", "USD");
+            item.name = format!("Card {at}");
+            let id = board.show_item(item, false, at as i64).unwrap();
+            board.settle(&id, 344.0, 300.0, None, room);
+        }
+        board
+    }
+
+    #[test]
+    fn ten_cards_fit_and_none_is_cut_off() {
+        let room = Rect::new(0.0, 0.0, 1120.0, 660.0);
+        let mut board = full_board(3, room);
+        assert!(board.sheets.iter().all(|sheet| !sheet.small));
+        board = full_board(10, room);
+        let whole = |board: &Board| {
+            let (places, crowded) = board.shown(room);
+            assert!(!crowded);
+            for (at, place) in places.iter().enumerate() {
+                let place = place.unwrap();
+                assert!(
+                    place.h + 1.0 >= board.sheets[at].needs(room),
+                    "{at}: {place:?}"
+                );
+                for other in places[..at].iter().flatten() {
+                    assert!(layout::is_free(&place, &[*other]), "{place:?} {other:?}");
+                }
+            }
+        };
+        whole(&board);
+        // The newest is there in full; the oldest went small.
+        assert!(!board.sheets[9].small && board.sheets[0].small);
+        let first = board.sheets[0].id.clone();
+        board.set_small(&first, false, room);
+        assert!(!board.sheets[0].small);
+        whole(&board);
+        board.tidy(room);
+        whole(&board);
+        board.arrange(&first, How::Small, room);
+        assert!(board.sheets[0].small);
+        assert_eq!(board.sheets[0].full, Some((344.0, 300.0)));
+    }
+
+    #[test]
+    fn opening_a_card_moves_only_its_own_column() {
+        let room = Rect::new(0.0, 0.0, 1120.0, 668.0);
+        let mut board = full_board(8, room);
+        let before = board.sheets.clone();
+        let id = board.sheets[0].id.clone();
+        let own = before[0].place.unwrap();
+        board.set_small(&id, false, room);
+        assert!(!board.sheets[0].small);
+        assert_eq!(board.sheets[0].place.unwrap().x, own.x);
+        for (was, is) in before.iter().zip(&board.sheets).skip(1) {
+            if was.place.unwrap().x != own.x {
+                assert_eq!((was.place, was.small), (is.place, is.small));
+            }
+        }
+    }
+
+    #[test]
+    fn a_card_that_grows_stays_where_it_was_put() {
+        let room = Rect::new(0.0, 0.0, 1120.0, 668.0);
+        let mut board = Board::default();
+        let id = board.add("One", Origin::You, |_| None, 1).unwrap();
+        board.settle(&id, 400.0, 300.0, Some((60.0, 340.0)), room);
+        let before = board.sheet(&id).unwrap().place.unwrap();
+        board.measured(&id, 400.0, 600.0, room);
+        let after = board.sheet(&id).unwrap().place.unwrap();
+        assert_eq!((after.x, after.w, after.h), (before.x, before.w, 600.0));
+        assert!(after.y + after.h <= room.h, "{after:?}");
+    }
+
+    #[test]
+    fn no_card_turns_small_while_there_is_room_beside() {
+        let room = Rect::new(0.0, 0.0, 1100.0, 640.0);
+        let mut board = full_board(2, room);
+        // Both typed into one column, and then the second one's contents come.
+        board.sheets[0].place = Some(Rect::new(385.0, 18.0, 349.0, 300.0));
+        board.sheets[1].place = Some(Rect::new(385.0, 336.0, 349.0, 286.0));
+        let id = board.sheets[1].id.clone();
+        board.measured(&id, 349.0, 420.0, room);
+        assert!(board.sheets.iter().all(|sheet| !sheet.small));
+        assert_eq!(board.sheets[1].place.unwrap().h, 420.0);
+        assert_eq!(board.sheets[0].place.unwrap().h, 300.0);
+    }
+
+    #[test]
+    fn a_card_asked_to_be_small_stays_so() {
+        let room = Rect::new(0.0, 0.0, 1100.0, 640.0);
+        let mut board = full_board(8, room);
+        assert!(board.sheets.iter().any(|sheet| sheet.tucked));
+        let ids: Vec<String> = board.sheets.iter().map(|s| s.id.clone()).collect();
+        for id in &ids {
+            board.arrange(id, How::Small, room);
+        }
+        board.fit_room(room);
+        assert!(board.sheets.iter().all(|sheet| sheet.small));
+    }
+
+    #[test]
+    fn a_late_word_on_its_height_does_not_stretch_a_small_card() {
+        let room = Rect::new(0.0, 0.0, 1100.0, 640.0);
+        let mut board = full_board(2, room);
+        let id = board.sheets[0].id.clone();
+        let place = board.sheets[0].place.unwrap();
+        board.follow(&id, Rect { h: 320.0, ..place }, room);
+        assert_eq!(board.sheets[0].place.unwrap().h, 320.0);
+        board.set_small(&id, true, room);
+        board.follow(&id, Rect { h: 303.0, ..place }, room);
+        assert_eq!(board.sheets[0].place.unwrap().h, layout::MIN_HEIGHT);
+        // Nor does it bring back a place the sheet has left.
+        let other = board.sheets[1].id.clone();
+        let there = board.sheets[1].place;
+        board.follow(&other, Rect::new(0.0, 0.0, 200.0, 300.0), room);
+        assert_eq!(board.sheets[1].place, there);
+    }
+
+    #[test]
+    fn cards_open_again_when_the_window_grows() {
+        let large = Rect::new(0.0, 0.0, 1120.0, 660.0);
+        let mut board = full_board(6, large);
+        let small = |board: &Board| board.sheets.iter().filter(|sheet| sheet.small).count();
+        assert_eq!(small(&board), 0);
+        board.fit_room(Rect::new(0.0, 0.0, 760.0, 500.0));
+        assert!(small(&board) > 2, "{}", small(&board));
+        let first = board.sheets[0].id.clone();
+        // This one the user wants small.
+        board.set_small(&first, false, large);
+        board.set_small(&first, true, large);
+        board.fit_room(large);
+        assert_eq!(small(&board), 1);
+        assert!(board.sheets[0].small);
+    }
+
+    #[test]
+    fn a_card_that_grows_makes_the_others_give_way() {
+        let room = Rect::new(0.0, 0.0, 720.0, 660.0);
+        let mut board = full_board(4, room);
+        assert!(board.sheets.iter().all(|sheet| !sheet.small));
+        let last = board.sheets[3].id.clone();
+        board.measured(&last, 344.0, 460.0, room);
+        assert!(!board.sheets[3].small);
+        assert!(board.sheets[3].place.unwrap().h >= 460.0);
+        assert!(board.sheets[..3].iter().any(|sheet| sheet.small));
+        // One the user put somewhere is left alone.
+        let mut board = full_board(4, room);
+        let first = board.sheets[0].id.clone();
+        let place = board.sheets[0].place.unwrap();
+        board.put(
+            &first,
+            Rect {
+                x: place.x + 4.0,
+                ..place
+            },
+            room,
+        );
+        board.measured(&last, 344.0, 460.0, room);
+        assert!(!board.sheets[0].small);
+    }
+
     #[test]
     fn a_full_canvas_makes_room_but_leaves_what_the_user_placed() {
         let room = Rect::new(0.0, 0.0, 1120.0, 700.0);
@@ -1349,7 +1874,7 @@ mod tests {
             .collect();
         let place = |board: &Board, n: usize| board.sheet(&ids[n]).unwrap().place;
         for id in &ids[..5] {
-            board.settle(id, 344.0, 460.0, room);
+            board.settle(id, 344.0, 460.0, None, room);
         }
         assert_eq!(place(&board, 5), None);
         let laid: Vec<Rect> = (0..5).filter_map(|n| place(&board, n)).collect();
@@ -1357,7 +1882,7 @@ mod tests {
             assert!(layout::is_free(spot, &laid[n + 1..]), "{laid:?}");
         }
         board.sheet_mut(&ids[0]).unwrap().moved = true;
-        board.settle(&ids[5], 344.0, 460.0, room);
+        board.settle(&ids[5], 344.0, 460.0, None, room);
         assert_eq!(place(&board, 0), Some(laid[0]));
         let laid: Vec<Rect> = (0..6).filter_map(|n| place(&board, n)).collect();
         for (n, spot) in laid.iter().enumerate() {
@@ -1380,7 +1905,7 @@ mod tests {
         let mut board = Board::default();
         for n in 0..3 {
             let id = written(&mut board, &format!("Sheet {n}"), "text");
-            board.settle(&id, 344.0, 400.0, room);
+            board.settle(&id, 344.0, 400.0, None, room);
         }
         let own: Vec<_> = board.sheets.iter().map(|s| s.place).collect();
         assert_eq!(board.shown(room), (own.clone(), false));
@@ -1424,7 +1949,7 @@ mod tests {
             .enumerate()
         {
             let id = written(&mut board, &format!("Sheet {n}"), "text");
-            board.settle(&id, 344.0, h, room);
+            board.settle(&id, 344.0, h, None, room);
         }
         board.sheets[0].pinned = true;
         board.tidy(room);
