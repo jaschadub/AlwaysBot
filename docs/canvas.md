@@ -60,7 +60,7 @@ timer, and no brain is asked. **▾** in the box lists them.
 
 | Sheet | From | Refreshed every |
 |---|---|---|
-| Weather | [Open-Meteo](https://open-meteo.com/) | 15 minutes |
+| Weather | [Open-Meteo](https://open-meteo.com/), and official alerts from the [National Weather Service](https://www.weather.gov/) or [Environment Canada](https://weather.gc.ca/) | 15 minutes |
 | Issues | GitHub | 5 minutes |
 | A tool's answer | An MCP server you added | 5 minutes |
 | A log | This computer | 10 seconds |
@@ -82,6 +82,16 @@ read; if a refresh fails, the last answer stays and the sheet says so.
   hour for its details), the next 7 days, sunrise and sunset, wind, UV,
   humidity, visibility, pressure and rain, in your units and clock. The hours
   are the place's own.
+  Official warnings, watches, advisories and statements for the place are at
+  the top, each with its own sign. Click one to read it on the weather
+  service's site. They are read for places in the United States and its
+  territories, and in Canada. Anywhere else, or when the service does not
+  answer, the card says that alerts are missing, so a card without that line
+  and without an alert had none when it was read. It can be 15 minutes
+  behind and is refreshed only while the canvas is open: do not rely on it for
+  your safety.
+  In the United States, **Radar** opens the National Weather Service's radar
+  map of the place in your browser.
 - **Issues** need no account for a public repository. For a private one, or
   many sheets, save a token with `alwaysbot mcp key GITHUB_TOKEN`. It is sent
   to `api.github.com` and nowhere else.
@@ -300,8 +310,13 @@ examples in `crates/alwaysbot-core/src/canvas/fixtures/`.
   and what they show is not saved in the file.
 - **Logs, your agents and what your tools answer stay on this computer too**, by the same
   rules. Of any live sheet, only what to fetch is saved, never the contents.
-- A weather sheet sends the place to Open-Meteo, an issues sheet sends the
-  repository's name to GitHub, and a tool gets the details you gave it.
+- A weather sheet sends the place to Open-Meteo. For a place in the United
+  States or Canada it also sends the coordinates, rounded to about 100 m, to
+  that country's weather service (`api.weather.gov` or `api.weather.gc.ca`)
+  for alerts, with the name and version of AlwaysBot and its website, and
+  nothing about you. As with any site, they see your network address.
+- An issues sheet sends the repository's name to GitHub, and a tool gets the
+  details you gave it.
 - A sheet says who wrote it. If its words went to a cloud service it says
   "left this computer".
 - Sheets made in a [private conversation](memory.md#private-conversation)

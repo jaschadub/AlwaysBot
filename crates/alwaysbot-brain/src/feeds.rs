@@ -11,7 +11,8 @@
 //! Codex and Antigravity from what their hooks told. They are only
 //! read, never answered or told anything.
 //!
-//! What is sent: the place to Open-Meteo, a city of the world clock it does
+//! What is sent: the place to Open-Meteo, the coordinates of one in the
+//! United States or Canada to its weather service for alerts, a city of the world clock it does
 //! not know the time zone of too, the repository's name to GitHub,
 //! and a tool's fixed arguments to that tool. GitHub also gets the user's
 //! `GITHUB_TOKEN` when one is saved, which private repositories need; it
@@ -27,11 +28,15 @@ use alwaysbot_core::agent_hooks::{self, Tool};
 use alwaysbot_core::approval::Standing;
 use alwaysbot_core::canvas::feeds::{self, Feed, Fetched, Offer, Trouble};
 use alwaysbot_core::canvas::panel::clock::Tz;
-use alwaysbot_core::canvas::{agents, logs, panel, weather as sky};
+use alwaysbot_core::canvas::{agents, alerts, logs, panel, weather as sky};
 use alwaysbot_core::config::{BrainKind, Config};
 use alwaysbot_core::home::Home;
 use alwaysbot_core::paths::{expand_home, Paths};
-use alwaysbot_core::{hours, units};
+use alwaysbot_core::town::Town;
+use alwaysbot_core::{
+    hours::{self, Hours},
+    units,
+};
 use chrono::Local;
 use serde_json::Value;
 
@@ -42,6 +47,7 @@ use crate::watch::{Bridge, Caller};
 
 const GITHUB: &str = "https://api.github.com/";
 const GITHUB_SECONDS: u64 = 20;
+const ALERT_SECONDS: u64 = 10;
 /// Far above what thirty issues take.
 const MAX_ANSWER: usize = 8 * 1024 * 1024;
 /// How much of a log file's end is read.
@@ -303,9 +309,111 @@ async fn weather(live: &Live, config: &Config, place: &str) -> Result<Fetched, S
         ("forecast_hours", &sky::HOURS.to_string()),
         ("forecast_days", &sky::DAYS.to_string()),
     ];
-    let (answer, name) = forecast(live, place, &wanted).await?;
+    let (answer, town) = forecast(live, place, &wanted).await?;
     let (units, hours) = (units::for_config(config), hours::for_config(config));
-    sky::card(&answer, &name, units, hours)
+    let mut card = sky::card(&answer, units, hours)?;
+    let zone = answer["timezone"].as_str().unwrap_or_default();
+    (card.alerts, card.alerts_note) = official_alerts(live, &town, zone, hours).await;
+    card.radar = alerts::radar(&town, zone).unwrap_or_default();
+    Ok(card.fetched(&town.name))
+}
+
+/// The official alerts at `town`, and a note when they could not be read:
+/// the weather is shown either way.
+async fn official_alerts(
+    live: &Live,
+    town: &Town,
+    zone: &str,
+    hours: Hours,
+) -> (Vec<alerts::Alert>, String) {
+    let Some(service) = alerts::Service::of(town, zone) else {
+        return (Vec::new(), alerts::NO_SERVICE.to_string());
+    };
+    match service_alerts(live, service, town, zone, hours).await {
+        Ok(read) => read,
+        Err(why) => {
+            // Never with the address, which has the coordinates.
+            eprintln!("{} alerts: {why}", service.name());
+            (Vec::new(), alerts::UNREAD.to_string())
+        }
+    }
+}
+
+async fn service_alerts(
+    live: &Live,
+    service: alerts::Service,
+    town: &Town,
+    zone: &str,
+    hours: Hours,
+) -> Result<(Vec<alerts::Alert>, String), String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(ALERT_SECONDS))
+        // Both services ask programs to say which they are.
+        .user_agent(concat!(
+            "AlwaysBot/",
+            env!("CARGO_PKG_VERSION"),
+            " (https://alwaysbot.org)"
+        ))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let (api, path) = match service {
+        alerts::Service::UnitedStates => (&live.us_alerts_url, "alerts/active"),
+        alerts::Service::Canada => (&live.canada_alerts_url, "collections/weather-alerts/items"),
+    };
+    let answer = service_json(&client, api, path, &service.query(town)).await?;
+    // The page of an American alert goes by the place's zones.
+    let any = answer["features"].as_array().is_some_and(|l| !l.is_empty());
+    let point = if service == alerts::Service::UnitedStates && any {
+        let (lat, lon) = (alerts::short(town.latitude), alerts::short(town.longitude));
+        service_json(&client, api, &format!("points/{lat},{lon}"), &[])
+            .await
+            .ok()
+    } else {
+        None
+    };
+    alerts::Reader {
+        service,
+        town,
+        point: point.as_ref(),
+        zone: zone.parse().ok(),
+        hours,
+        now: Local::now().fixed_offset(),
+    }
+    .read(&answer)
+}
+
+async fn service_json(
+    client: &reqwest::Client,
+    api: &str,
+    path: &str,
+    query: &[(&str, String)],
+) -> Result<Value, String> {
+    let mut url = url::Url::parse(api)
+        .and_then(|api| api.join(path))
+        .map_err(|e| e.to_string())?;
+    if !query.is_empty() {
+        url.query_pairs_mut().extend_pairs(query);
+    }
+    let request = client.get(url).header("Accept", "application/geo+json");
+    let mut response = request
+        .send()
+        .await
+        .map_err(|e| crate::brief::weather_why(&e))?;
+    if !response.status().is_success() {
+        return Err(format!("it answered {}", response.status()));
+    }
+    let mut body = Vec::new();
+    while let Some(part) = response
+        .chunk()
+        .await
+        .map_err(|e| crate::brief::weather_why(&e))?
+    {
+        body.extend_from_slice(&part);
+        if body.len() > MAX_ANSWER {
+            return Err("its answer is too long".to_string());
+        }
+    }
+    serde_json::from_slice(&body).map_err(|_| "its answer could not be read".to_string())
 }
 
 /// The time in `cities`. One whose zone is not known here is looked up on
@@ -649,6 +757,79 @@ mod tests {
         ] {
             let fetched = weather(&live, &config, asked).await.unwrap();
             assert_eq!(fetched.title.as_deref(), Some(title));
+        }
+    }
+
+    #[tokio::test]
+    async fn official_alerts_come_with_the_weather_and_their_absence_is_told() {
+        let server = MockServer::start().await;
+        let answer = |body: Value| ResponseTemplate::new(200).set_body_json(body);
+        Mock::given(path("/forecast"))
+            .respond_with(answer(json!({
+                "timezone": "America/Denver",
+                "current": {"temperature_2m": 3.0, "weather_code": 0}
+            })))
+            .mount(&server)
+            .await;
+        for (name, code) in [("Boulder", "US"), ("Banff", "CA"), ("Lisbon", "PT")] {
+            Mock::given(path("/search"))
+                .and(query_param("name", name))
+                .respond_with(answer(json!({"results": [
+                    {"name": name, "country_code": code, "latitude": 40.01499, "longitude": -105.27055}
+                ]})))
+                .mount(&server)
+                .await;
+        }
+        Mock::given(path("/us/alerts/active"))
+            .and(query_param("point", "40.015,-105.271"))
+            .and(header(
+                "User-Agent",
+                concat!(
+                    "AlwaysBot/",
+                    env!("CARGO_PKG_VERSION"),
+                    " (https://alwaysbot.org)"
+                ),
+            ))
+            .respond_with(answer(json!({"features": [{"properties": {
+                "event": "High Wind Warning", "status": "Actual", "severity": "Severe",
+                "ends": "2999-01-01T00:00:00-07:00"}}]})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(path("/us/points/40.015,-105.271"))
+            .respond_with(answer(json!({"properties": {
+                "forecastZone": "https://api.weather.gov/zones/forecast/COZ039",
+                "county": "https://api.weather.gov/zones/county/COC013"}})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(path("/ca/collections/weather-alerts/items"))
+            .respond_with(ResponseTemplate::new(503))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let live = Live {
+            geocoding_url: format!("{}/search", server.uri()),
+            forecast_url: format!("{}/forecast", server.uri()),
+            us_alerts_url: format!("{}/us/", server.uri()),
+            canada_alerts_url: format!("{}/ca/", server.uri()),
+            ..Live::new(std::path::Path::new("/nonexistent"))
+        };
+        let config = Config::default();
+        for (place, names, note) in [
+            ("Boulder", &["High Wind Warning"][..], ""),
+            ("Banff", &[], alerts::UNREAD),
+            ("Lisbon", &[], alerts::NO_SERVICE),
+        ] {
+            let fetched = weather(&live, &config, place).await.unwrap();
+            let [(_, Slot::Weather { card })] = &fetched.items[..] else {
+                panic!("{fetched:?}")
+            };
+            let told: Vec<&str> = card.alerts.iter().map(|a| a.name.as_str()).collect();
+            assert_eq!((told.as_slice(), card.alerts_note.as_str()), (names, note));
+            let zones = "warnzone=COZ039&warncounty=COC013";
+            assert!(card.alerts.iter().all(|a| a.link.contains(zones)));
+            assert_eq!(card.radar.is_empty(), place != "Boulder");
         }
     }
 }

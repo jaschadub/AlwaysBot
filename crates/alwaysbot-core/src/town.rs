@@ -90,6 +90,8 @@ pub struct Town {
     pub name: String,
     /// Its time zone, such as "Europe/Lisbon", or empty.
     pub zone: String,
+    /// Its country's two letters, such as "PT", or empty.
+    pub country: String,
 }
 
 impl Search {
@@ -110,6 +112,10 @@ impl Search {
             longitude: found["longitude"].as_f64()?,
             name: full_name(found)?,
             zone: found["timezone"].as_str().unwrap_or_default().to_string(),
+            country: found["country_code"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
         })
     }
 }

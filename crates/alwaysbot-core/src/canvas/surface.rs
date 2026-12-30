@@ -451,7 +451,7 @@ pub enum Slot {
         events: Vec<Event>,
     },
     Weather {
-        card: weather::Card,
+        card: Box<weather::Card>,
     },
     Music {
         card: music::Card,
