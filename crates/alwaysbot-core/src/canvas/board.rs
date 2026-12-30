@@ -1677,6 +1677,11 @@ mod tests {
         assert!(shelf.board().can_bring_back());
         let tea = |text: &str| text.contains("tea");
         assert_eq!(redact_in(folder.path(), true, tea).unwrap(), 0);
+        // The file is as long as before, and Windows may give two writes this
+        // close together the same time. By hand they are further apart.
+        let later = shelf.seen.unwrap().0 + std::time::Duration::from_secs(1);
+        let file = std::fs::File::options().write(true).open(&shelf.path);
+        file.unwrap().set_modified(later).unwrap();
         assert!(shelf.sync());
         assert!(!shelf.board().can_bring_back());
     }
