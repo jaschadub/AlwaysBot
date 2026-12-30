@@ -857,7 +857,7 @@ Check current model listings before changing the default; they move fast.
   `Command::Cancel` while the bot is busy (dizzy otherwise). Putting the pet
   away (`roam::Parked`, `Pet::flick`/`tuck`) sends `Command::Dnd(true)`,
   and pulling it out `Dnd(false)` unless do-not-disturb was already on; a
-  poke is `Command::Poke` (newest envelope, else `touch::poke_note`).
+  poke is `Command::Poke` (newest envelope, else nothing: the chat it opens shows the state).
   Pointer input is untested on Wayland.
 - Characters: the pet's body comes from a character pack
   (`alwaysbot-core/src/character.rs` reads and checks it; `ui/character.js`

@@ -3,7 +3,7 @@
 //! | Gesture | Meaning |
 //! | --- | --- |
 //! | Stroke (the pointer goes back and forth over it, no button) | It purrs and glows. Nothing is sent anywhere. |
-//! | Poke (a quick click on its body) | It opens the newest envelope, or says what it is doing when it is busy, asleep or in do-not-disturb. |
+//! | Poke (a quick click on its body) | It opens the newest envelope. Without one the chat opens, which says beside the name what the bot is doing. |
 //! | Shake (carried and wiggled) while a reply, speech or listening runs | Stop, like the stop button. Shaken with nothing to stop, it gets dizzy as before. |
 //! | Flick (let go fast, sideways) | It hides at that side of the screen with do-not-disturb on, until called. |
 //! | Tuck (let go slowly in a bottom corner) | Do-not-disturb until it is pulled out; it curls up and sleeps there. |
@@ -175,26 +175,6 @@ pub fn tuck(
     }
 }
 
-/// What a poke says when there is no envelope to open: what the bot is
-/// doing, in a few words, when that is anything but waiting (a poke that
-/// opens the chat needs no line saying the bot is idle). `doing` is the
-/// face's word for it, such as "thinking", "asleep" or a mood.
-pub fn poke_note(name: &str, doing: &str, dnd: Option<&str>) -> Option<String> {
-    match dnd {
-        Some(reason) => Some(format!(
-            "{name} is {doing}; do not disturb is on ({reason})"
-        )),
-        None if matches!(
-            doing,
-            "thinking" | "talking" | "listening" | "asleep" | "sleepy"
-        ) =>
-        {
-            Some(format!("{name} is {doing}"))
-        }
-        None => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,17 +271,5 @@ mod tests {
         assert_eq!(tuck((50.0, 600.0), (0.0, 0.0), width, floor, pet), None);
         assert_eq!(tuck((900.0, 1030.0), (0.0, 0.0), width, floor, pet), None);
         assert_eq!(tuck((50.0, 1030.0), (400.0, 0.0), width, floor, pet), None);
-    }
-
-    #[test]
-    fn a_poke_says_what_the_bot_is_doing() {
-        assert_eq!(poke_note("Pixel", "happy", None), None);
-        assert_eq!(
-            poke_note("Pixel", "asleep", None).as_deref(),
-            Some("Pixel is asleep")
-        );
-        assert!(poke_note("Pixel", "neutral", Some("until 9:00"))
-            .unwrap()
-            .contains("do not disturb is on (until 9:00)"));
     }
 }
