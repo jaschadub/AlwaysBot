@@ -434,12 +434,15 @@
       dot.style.top = `${y}%`;
       rule.hidden = at === null;
       const words = RANGES.find(([key]) => key === range)?.[2];
-      read.replaceChildren(el("strong", "", said(points[n][1], money)));
+      // The price has its own line and the rest the one below, however wide
+      // the card is, so the plot stays put while the pointer reads it.
+      const about = el("span", "about");
       if (points[0][1] > 0) {
-        read.append(change((points[n][1] / points[0][1] - 1) * 100));
+        about.append(change((points[n][1] / points[0][1] - 1) * 100));
       }
       const note = at === null ? (range === "All" ? "" : `in ${words}`) : when(points[n][0], false);
-      read.append(el("span", "faint", note));
+      about.append(el("span", "faint", note));
+      read.replaceChildren(el("strong", "", said(points[n][1], money)), about);
     }
     function draw() {
       const choices = offered();
