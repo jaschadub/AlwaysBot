@@ -17,6 +17,7 @@ use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use alwaysbot_core::autostart::Compositor;
 use alwaysbot_core::character::{self, Spec};
 use alwaysbot_core::moves::Repertoire;
 use alwaysbot_core::paths::Paths;
@@ -2142,8 +2143,11 @@ pub fn first_look(remembered: bool, new_install: bool, unfit: Option<String>) ->
 }
 
 /// Whether the pet last roamed through XWayland, so this start should too.
-pub fn remembered_on_xwayland(home: &std::path::Path) -> bool {
-    read_mode(home) == "pet-x11"
+/// Never on Hyprland or Sway: there an XWayland pet is an ordinary window,
+/// which they tile, and the overlay layer is on offer. One start with
+/// `--x11` must not leave the pet in a tile on every later one.
+pub fn starts_on_xwayland(home: &std::path::Path, tiler: Option<Compositor>) -> bool {
+    tiler.is_none() && read_mode(home) == "pet-x11"
 }
 
 #[cfg(test)]
@@ -2482,7 +2486,18 @@ mod tests {
         };
         paths.start_as_pet().unwrap();
         assert!(remembered(home.path()));
-        assert!(!remembered_on_xwayland(home.path()));
+        assert!(!starts_on_xwayland(home.path(), None));
+    }
+
+    #[test]
+    fn a_desktop_that_would_tile_the_pet_never_starts_it_on_xwayland_again() {
+        let home = tempfile::tempdir().unwrap();
+        remember_pet_on_xwayland(home.path()).unwrap();
+        assert!(remembered(home.path()));
+        assert!(starts_on_xwayland(home.path(), None));
+        for tiler in [Compositor::Hyprland, Compositor::Sway] {
+            assert!(!starts_on_xwayland(home.path(), Some(tiler)));
+        }
     }
 
     #[test]

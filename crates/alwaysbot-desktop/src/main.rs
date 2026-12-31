@@ -47,6 +47,7 @@ mod voicepreview;
 mod voicesetup;
 mod watches;
 
+use alwaysbot_core::autostart::Compositor;
 use alwaysbot_core::instance;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::Config;
@@ -1886,11 +1887,11 @@ fn main() {
         Ok(Invocation::Run { voice, x11 }) => {
             // Pet mode on a Wayland desktop without layer-shell (GNOME)
             // works through XWayland; a pet that roamed that way last time
-            // starts that way again.
+            // starts that way again, unless this desktop would tile it.
             let x11 = x11
-                || Paths::discover()
-                    .ok()
-                    .is_some_and(|paths| pet::remembered_on_xwayland(&paths.home));
+                || Paths::discover().ok().is_some_and(|paths| {
+                    pet::starts_on_xwayland(&paths.home, Compositor::of_session())
+                });
             if x11 && control::on_wayland() && control::xwayland_available() {
                 control::use_xwayland();
             }
