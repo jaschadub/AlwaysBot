@@ -177,13 +177,6 @@
 [data-sheet="terminal"] #page .code-lang {
   text-transform: lowercase;
 }
-[data-sheet="terminal"] #sheet:not(.writing) #content::after {
-  content: "$ ▌";
-  display: block;
-  margin-top: 0.6em;
-  color: var(--accent);
-  font-weight: 700;
-}
 [data-sheet="terminal"] #grip {
   --roll-edge: var(--faint);
 }
