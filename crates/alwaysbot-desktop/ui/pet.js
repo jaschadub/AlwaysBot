@@ -1035,7 +1035,8 @@
     sheet.width = 4 * cell;
     sheet.height = cell;
     const pen = sheet.getContext("2d");
-    pen.font = `800 ${size * ratio}px ui-monospace, "DejaVu Sans Mono", monospace`;
+    const mono = document.documentElement.style.getPropertyValue("--mono") || "monospace";
+    pen.font = `800 ${size * ratio}px ${mono}`;
     pen.textAlign = "center";
     pen.textBaseline = "middle";
     pen.lineJoin = "round";
