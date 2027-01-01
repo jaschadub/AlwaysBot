@@ -35,6 +35,7 @@ pub mod eggs;
 pub mod endpoints;
 pub mod face;
 pub mod forgetting;
+pub mod habits;
 pub mod handed;
 pub mod hearing;
 pub mod home;

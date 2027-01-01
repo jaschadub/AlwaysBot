@@ -191,6 +191,7 @@
     // After the body is in place: the fan goes into a hand.
     placeCues(pet, spec, holder);
     placeGear(spec, made);
+    placeKit(pet, spec, made);
     // Classes for the pet element; the caller adds them to the ones it sets.
     const classes = [];
     if (!spec.mirror) classes.push("no-mirror");
@@ -200,6 +201,7 @@
     if (area.glint) classes.push("glint");
     if (area.eyes) classes.push("fixed-eyes");
     if (area.pupils) classes.push("pupils");
+    if (spec.habits?.open_eyes) classes.push("open-eyes");
     if (area.mouth) classes.push("own-mouth");
     if (area.mouth_shape === "cat") classes.push("cat-mouth");
     if (float) classes.push("floats");
@@ -829,6 +831,55 @@
     return animatePoses(pet, look.poses, 1, timing, "state");
   }
 
+  // ---- What it wears for big stunts (alwaysbot_core::habits), such as a
+  // helmet: each thing sits in the part it is worn on, over the face, and
+  // moves with it. Rust says when (`kitted`): from just before a stunt,
+  // which waits while it puts the things on, until it is on its feet again.
+  function placeKit(pet, spec, made) {
+    delete pet.dataset.kit;
+    for (const thing of spec.habits?.stunts?.wear ?? []) {
+      const element = makeProp(thing);
+      element.className = "worn";
+      made.get(thing.part)?.append(element);
+    }
+    for (const name of spec.habits?.stunts?.hide ?? []) made.get(name)?.classList.add("put-away");
+  }
+
+  // Puts the things on or takes them off, as `on` says. The poses end at
+  // rest with everything in place; taking off plays them backward.
+  // Returns the animations started, if any.
+  function wearKit(pet, spec, on, left) {
+    const kit = spec?.habits?.stunts;
+    const now = pet.dataset.kit ?? "";
+    if (!kit || on === (now === "on")) return [];
+    if (!on && now !== "on") return [];
+    const ours = () => pet.getAnimations({ subtree: true }).filter((a) => a.id === "kit");
+    for (const animation of ours()) animation.cancel();
+    pet.dataset.kit = on ? "on" : "off";
+    const done = () => {
+      if (pet.dataset.kit === "off") delete pet.dataset.kit;
+    };
+    const mirrored = left && spec.mirror;
+    const timing = { duration: kit.seconds * 1000, direction: on ? "normal" : "reverse" };
+    const running = [];
+    const rig = pet.querySelector(".rig");
+    if (rig && kit.poses.some((pose) => pose.body)) {
+      running.push(rig.animate(keyframes(kit.poses, (pose) => pose.body, mirrored ? -1 : 1), timing));
+    }
+    for (const name of new Set(kit.poses.flatMap((pose) => Object.keys(pose.parts ?? {})))) {
+      const worn = [...pet.querySelectorAll(".worn")].find((e) => e.dataset.prop === name);
+      const element = worn ?? partNamed(pet, name);
+      if (!element) continue;
+      const flip = mirrored && !element.closest(".body") ? -1 : 1;
+      running.push(element.animate(keyframes(kit.poses, (pose) => pose.parts?.[name], flip), timing));
+    }
+    for (const animation of running) animation.id = "kit";
+    if (!running.length) done();
+    // One begun again meanwhile cancels these, and is not done yet.
+    Promise.all(running.map((a) => a.finished)).then(done).catch(() => {});
+    return running;
+  }
+
   // ---- Music and films (alwaysbot_core::media_looks). `what` is "music",
   // "video" or null, and `moves` whether its loop plays now, both as Rust
   // says. The look's own props show for as long as `what` lasts; a loop
@@ -860,5 +911,5 @@
     }
   }
 
-  window.AlwaysBotCharacter = { build, enjoy, live, moodFor, play, popcorn, sleepScene, stop, stateFor, showState, wear };
+  window.AlwaysBotCharacter = { build, enjoy, live, moodFor, play, popcorn, sleepScene, stop, stateFor, showState, wear, wearKit };
 })();
