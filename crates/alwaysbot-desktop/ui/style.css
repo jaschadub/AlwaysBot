@@ -918,7 +918,7 @@ textarea:focus-visible {
   overflow-y: auto;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-  font-family: ui-monospace, monospace;
+  font-family: var(--mono, monospace);
   quotes: none;
   user-select: text;
 }
@@ -1666,7 +1666,7 @@ textarea:focus-visible {
   background: var(--panel);
   color: var(--text);
   border: 1px solid var(--accent);
-  font: 600 12px/1.6 ui-monospace, monospace;
+  font: 600 12px/1.6 var(--mono, monospace);
   font-variant-numeric: tabular-nums;
   box-shadow: 0 1px 3px rgb(0 0 0 / 35%);
   pointer-events: none;

@@ -82,7 +82,7 @@
 }
 [data-sheet="terminal"] body,
 [data-sheet="terminal"] #actions button {
-  font-family: "JetBrains Mono", "Ubuntu Mono", "SF Mono", Menlo, monospace;
+  font-family: var(--mono, monospace);
 }
 [data-sheet="terminal"] .roll {
   display: none;
