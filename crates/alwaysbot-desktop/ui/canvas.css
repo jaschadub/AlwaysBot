@@ -2033,6 +2033,19 @@ th[aria-sort="descending"] button::after {
   height: 12px;
   background: linear-gradient(135deg, transparent 50%, var(--faint) 50% 58%, transparent 58% 72%, var(--faint) 72% 80%, transparent 80%);
 }
+/* In a tile the desktop draws the window's edge and moves it. */
+.tiled body {
+  padding: 0;
+}
+.tiled :is(#frame, #bar, #ledge) {
+  border-radius: 0;
+}
+.tiled #frame {
+  box-shadow: none;
+}
+.tiled .edge {
+  display: none;
+}
 
 #trial {
   position: absolute;

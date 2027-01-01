@@ -18,6 +18,11 @@ no frame. Drag it by its top bar, resize it at the right edge, the bottom or
 the corner (double-click the corner for the usual size), and pin it with 📌
 to keep it in front. The size is remembered. Esc or ✕ closes it.
 
+On a tiling desktop such as Hyprland or Sway the canvas floats too. To have it
+tiled like your other windows, turn on **Let a tiling desktop tile the canvas**
+in Settings, under **Look**; see
+[Wayland and Hyprland](wayland.md).
+
 ## Getting things onto it
 
 | Say or type | What comes up |

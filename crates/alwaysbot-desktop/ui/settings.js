@@ -98,6 +98,7 @@
     "pet_video",
     "pet_gestures",
     "info_sheet",
+    "canvas_tiling",
     "clipboard_help",
     "screen_questions",
     "notifications",
@@ -1094,6 +1095,7 @@
     addChoices(byId("permissions"), page.choices.permissions);
     fillCharacters(page.choices);
     byId("autostart_box").hidden = !page.choices.autostart_supported;
+    byId("canvas_box").hidden = /Mac|Windows/.test(navigator.userAgent);
     byId("tools_box").hidden = page.choices.permissions.length === 0;
     fillSizes(page.choices.pet_sizes);
     byId("voice_hint").textContent = page.choices.voices_from_server

@@ -27,6 +27,7 @@
     "allow-canvas-close",
     "allow-canvas-pin",
     "allow-canvas-resize",
+    "allow-canvas-tile",
     "allow-canvas-export",
     "allow-picture",
     "allow-open-picture",

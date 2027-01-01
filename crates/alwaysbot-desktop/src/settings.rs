@@ -189,6 +189,9 @@ pub struct Settings {
     /// Long answers open on the Info Sheet.
     #[serde(default = "on")]
     pub info_sheet: bool,
+    /// A tiling desktop may tile the canvas.
+    #[serde(default)]
+    pub canvas_tiling: bool,
     /// How big the pet is drawn: small, medium or large.
     #[serde(default = "medium")]
     pub pet_size: String,
@@ -1216,6 +1219,7 @@ impl Settings {
             pet_video: config.bot.pet_video,
             pet_gestures: config.bot.pet_gestures,
             info_sheet: config.bot.info_sheet,
+            canvas_tiling: config.bot.canvas_tiling,
             pet_size: config.bot.pet_size.as_str().to_string(),
             pet_chat_hide_minutes: config.bot.pet_chat_minutes(),
             theme: config.bot.theme.as_str().to_string(),
@@ -1449,6 +1453,7 @@ impl Settings {
         next.bot.pet_video = self.pet_video;
         next.bot.pet_gestures = self.pet_gestures;
         next.bot.info_sheet = self.info_sheet;
+        next.bot.canvas_tiling = self.canvas_tiling;
         next.bot.pet_size = PetSize::parse(self.pet_size.trim())
             .ok_or_else(|| format!("'{}' is not small, medium or large", self.pet_size))?;
         let most = alwaysbot_core::config::MAX_CHAT_HIDE_MINUTES;
@@ -1940,6 +1945,16 @@ mod tests {
         settings.name = "n".repeat(32);
         settings.apply(&mut config).unwrap();
         assert_eq!(config.bot.name, settings.name);
+    }
+
+    #[test]
+    fn the_canvas_is_tiled_only_when_asked() {
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        assert!(!settings.canvas_tiling);
+        settings.canvas_tiling = true;
+        settings.apply(&mut config).unwrap();
+        assert!(config.bot.canvas_tiling);
     }
 
     #[test]

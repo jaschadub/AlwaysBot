@@ -130,4 +130,5 @@ canvas_page
 canvas_close
 canvas_pin
 canvas_resize
+canvas_tile
 canvas_export

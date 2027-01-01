@@ -919,6 +919,7 @@ fn save_settings(
         .tell(Input::Placement(config.pet.clone()));
     app.state::<PetLink>()
         .tell(Input::Gestures(config.bot.pet_gestures));
+    canvas::tiling::changed(&app, &config);
     pet::tell_chat_auto_hide(&app, config.bot.pet_chat_minutes());
     Ok(switched)
 }
@@ -2303,6 +2304,7 @@ fn main() {
             canvas::canvas_close,
             canvas::canvas_pin,
             canvas::canvas_resize,
+            canvas::tiling::canvas_tile,
             canvas::items::canvas_export
         ])
         .build(tauri::generate_context!())

@@ -9,6 +9,7 @@ personality = "You are curious, warm and a little playful."   # tips: personalit
 location = "Austin, TX" # optional; goes with every request
 units = "auto"          # or "metric", "imperial" (US) or "uk"; see below
 clock = "auto"          # or "12h" (3:40 PM) or "24h" (15:40); see below
+canvas_tiling = false   # true: a tiling desktop such as Hyprland or Sway may tile the canvas
 
 [brain]
 kind = "direct"         # the default for a new install; "symbiont" adds tools
