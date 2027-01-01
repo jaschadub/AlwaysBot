@@ -150,6 +150,7 @@ pub fn held(home: &Path) -> Vec<Held> {
             arguments: ["skill", "command"]
                 .map(|key| (key.to_string(), text(key)))
                 .to_vec(),
+            after_private: false,
         });
     }
     found

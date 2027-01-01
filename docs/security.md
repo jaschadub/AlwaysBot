@@ -94,9 +94,17 @@ Tools run only with the Symbiont brain, inside a local
 only read run without asking. That covers your shared files and also web
 calls that only look something up. A web call still carries what the model
 puts in it, and a page or a file the bot read may try to talk it into sending
-something you did not want to send. If the bot can read things you would not
-want to leave the computer, use `alwaysbot symbiont permissions ask`, where
-every call asks and shows what it sends, or share fewer folders.
+something you did not want to send. So once a reply has read your files,
+notes, accounts or a local program's answers, a search, a page or any other
+web call that takes words asks first and shows what it sends. "Always" turns
+that question off for the tool.
+
+This looks at one reply at a time. What the bot said earlier in the
+conversation and what it remembers about you go to the model with every
+message and do not count, and neither do lookups that a local MCP program or
+a skill makes online by itself. If that matters to you, use
+`alwaysbot symbiont permissions ask`, where every call asks, or share fewer
+folders.
 
 **Skills.** A skill's scripts are somebody's program, so they run in a
 sandbox: only the folders, web sites and keys you gave the skill, whichever
@@ -123,10 +131,10 @@ editing files, the bot can do too, also from a spoken request. Since
 nobody answers the agent's own questions, anything it would ask about is
 refused. Allow only what you want the bot to do
 ([What a coding agent may do](brains.md#what-a-coding-agent-may-do)).
-AlwaysBot never starts it through a shell. Claude Code and Codex read the
-prompt on standard input, so other users of the computer cannot see it in
-the list of running programs. Cursor, opencode and an agent with a command
-line of your own get it as an argument, which they can.
+AlwaysBot never starts it through a shell. Claude Code, Codex and opencode
+read the prompt on standard input, so other users of the computer cannot see
+it in the list of running programs. Cursor and an agent with a command line of
+your own get it as an argument, which they can.
 
 ## Character packs
 

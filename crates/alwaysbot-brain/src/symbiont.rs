@@ -19,6 +19,8 @@ use serde_json::{json, Value};
 use tokio::sync::mpsc::UnboundedSender;
 use uuid::Uuid;
 
+use crate::approvals::SymbiontGate;
+use crate::lookups;
 use crate::{Answer, Brain, BrainError, BrainRequest, Origin};
 
 mod unfinished;
@@ -36,6 +38,8 @@ pub struct SymbiontBrain {
     /// The Symbiont project whose `.env` holds the token when the
     /// environment does not.
     project: Option<PathBuf>,
+    /// Answers for lookups on the web that need no question.
+    gate: SymbiontGate,
     timeout: Duration,
     /// Where tool runs are recorded in the activity log; `None` records
     /// nothing (tests).
@@ -50,6 +54,7 @@ impl SymbiontBrain {
             url: format!("{}/{path}", config.url.trim_end_matches('/')),
             token_env: config.token_env.clone(),
             project: Paths::discover().ok().map(|paths| paths.symbiont()),
+            gate: SymbiontGate::new(config),
             timeout,
             activity: None,
         }
@@ -95,6 +100,7 @@ impl SymbiontBrain {
     /// Reads the token from this project's `.env` (when the environment
     /// does not set it) instead of the one in AlwaysBot's folder.
     pub fn with_project(mut self, project: Option<PathBuf>) -> Self {
+        self.gate = self.gate.with_project(project.clone());
         self.project = project;
         self
     }
@@ -230,7 +236,12 @@ impl SymbiontBrain {
             http = http.bearer_auth(token);
         }
 
-        let response = http.send().await.map_err(|e| {
+        let send = http.send();
+        let sent = match (&self.project, self.gate.has_token()) {
+            (Some(project), true) => lookups::while_answering(&self.gate, project, send).await,
+            _ => send.await,
+        };
+        let response = sent.map_err(|e| {
             if e.is_connect() {
                 BrainError::unavailable(
                     NAME,

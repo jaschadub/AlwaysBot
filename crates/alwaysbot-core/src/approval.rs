@@ -23,7 +23,13 @@ pub struct Held {
     pub tool: String,
     /// The call's arguments, as the model gave them.
     pub arguments: Vec<(String, String)>,
+    /// The call goes online after the reply read something of the user's,
+    /// which is why it asks.
+    pub after_private: bool,
 }
+
+/// Why a lookup that usually runs by itself asks this time.
+pub const AFTER_PRIVATE: &str = "Asks because this reply also read your files, notes or accounts";
 
 /// At most this many lines of a call are shown.
 const MAX_LINES: usize = 200;
@@ -137,6 +143,9 @@ pub fn details(held: &Held) -> Details {
     }
     values.sort_by_key(|(name, _)| !goes_first(name));
     let mut details = Details::default();
+    if held.after_private {
+        details.lines.push(AFTER_PRIVATE.to_string());
+    }
     let mut room = MAX_SHOWN;
     for (name, value) in values {
         let name = one_line(&name);
@@ -675,6 +684,7 @@ mod tests {
             id: "1".to_string(),
             tool: crate::drive::SHARE.to_string(),
             arguments: Vec::new(),
+            after_private: false,
         };
         assert_eq!(counted(&held, Said::Always), Said::Once);
         assert_eq!(counted(&held, Said::Never), Said::Never);
@@ -796,6 +806,7 @@ mod tests {
             id: "h1".to_string(),
             tool: "browse_page".to_string(),
             arguments: vec![("url".to_string(), "https://a.example/".to_string())],
+            after_private: false,
         };
         assert_eq!(counted(&page, Said::Always), Said::Once);
         assert_eq!(keep(&path, &page, Said::Always), None);
@@ -822,6 +833,7 @@ mod tests {
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
+            after_private: false,
         }
     }
 

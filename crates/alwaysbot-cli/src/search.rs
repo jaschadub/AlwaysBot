@@ -66,9 +66,7 @@ pub fn write_tool(project: &Path, plan: &ToolPlan) -> Result<()> {
     alwaysbot_core::private::replace(&manifest, &plan.manifest)
         .with_context(|| format!("could not write {}", manifest.display()))?;
     tools::write_project(project, &document)?;
-    if permissions::current(project) == Some(Preset::Ask) {
-        permissions::sync_manifests(project, true)?;
-    }
+    permissions::sync_manifests(project, permissions::current(project) == Some(Preset::Ask))?;
     Ok(())
 }
 

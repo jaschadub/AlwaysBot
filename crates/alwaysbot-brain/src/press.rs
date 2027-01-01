@@ -113,6 +113,7 @@ fn call(tool: &str, name: &str, sent: &str) -> Result<Vec<String>, String> {
         id: String::new(),
         tool: tool.to_string(),
         arguments: vec![(name.to_string(), sent.to_string())],
+        after_private: false,
     };
     let details = approval::details(&held);
     match details.left_out {

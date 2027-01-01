@@ -25,6 +25,13 @@ question: the tool's manifest carries `human_approval = true`, and the `ask`
 policy refuses any tool call that arrives without an approval, even one
 whose manifest was added by hand without the flag.
 
+Web tools that only look something up but carry the model's words (the
+search, the page reader, most web APIs you add) have the flag too, once the
+project has its API token. Under `open` AlwaysBot answers for them itself, in
+about a second, and they only become a question when the same reply already
+read something of yours ([why](security.md)). `alwaysbot symbiont up` brings
+the tools of an older project in line.
+
 The question shows in the desktop face's chat with **Allow** and **Deny**
 buttons, along with everything the model wants to send, one line for each
 value and where it goes first (addresses, files, links, amounts):

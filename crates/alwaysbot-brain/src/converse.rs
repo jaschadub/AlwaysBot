@@ -20,6 +20,7 @@ use alwaysbot_core::told;
 use chrono::{DateTime, Local, Timelike};
 use tokio::sync::mpsc::unbounded_channel;
 
+use crate::lookups::PrivatePrompt;
 use crate::{Brain, BrainError, BrainRequest, Origin};
 
 mod weather;
@@ -443,6 +444,11 @@ pub async fn take_turn_full(
                 .reach(brain.reach()),
             );
         }
+        // With notes or a handed file in the prompt, no lookup on the web
+        // runs without a question.
+        let own_words = user_text == stored_as || languages::is_for_brain(user_text, stored_as);
+        let _private =
+            (extras.only_this_brain || !given.is_empty() || !own_words).then(PrivatePrompt::new);
         alwaysbot_core::timing::mark(&format!(
             "prompt ready ({} characters of instructions, {} earlier messages); asking the brain",
             request.system.chars().count(),

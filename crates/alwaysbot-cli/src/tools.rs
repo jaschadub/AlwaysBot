@@ -581,10 +581,9 @@ pub fn add_api(project: &Path, api: &NewApi) -> Result<Plan> {
     alwaysbot_core::private::replace(&manifest, &plan.manifest)
         .with_context(|| format!("could not write {}", manifest.display()))?;
     write_project(project, &document)?;
-    // Under "ask first" a new tool asks too, like every other.
-    if permissions::current(project) == Some(Preset::Ask) {
-        permissions::sync_manifests(project, true)?;
-    }
+    // Under "ask first" a new tool asks too, like every other, and one that
+    // sends words to the web asks after private reading.
+    permissions::sync_manifests(project, permissions::current(project) == Some(Preset::Ask))?;
     Ok(plan)
 }
 
@@ -786,10 +785,7 @@ pub fn list(project: &Path) -> Result<Vec<Listed>> {
             }
             None => {}
         }
-        let asks = tool
-            .and_then(|tool| tool.get("human_approval"))
-            .and_then(Item::as_bool)
-            .unwrap_or(false);
+        let asks = permissions::asks_user(project, &manifest);
         tools.push(Listed {
             name,
             description: text(tool.and_then(|tool| tool.get("description"))),

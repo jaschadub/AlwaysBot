@@ -4,7 +4,10 @@
 //! what Symbiont may permit at all. The `human_approval` flag in each tool
 //! manifest says which calls Symbiont holds until the user answers. Tools
 //! that change something always carry the flag, whatever the preset; the
-//! "ask" preset puts it on every tool.
+//! "ask" preset puts it on every tool. Tools that carry the model's words to
+//! the web ([`sends_words_out`]) carry it too, so that AlwaysBot sees the
+//! call first: it lets the call run by itself unless the reply has read
+//! something of the user's (`alwaysbot_brain::lookups`).
 
 use std::fmt;
 use std::fs;
@@ -12,6 +15,10 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use toml_edit::{value, DocumentMut, Item};
+
+use crate::links;
+use crate::symbiont_env;
+use crate::web;
 
 /// The file a preset is written to. Symbiont loads every `.cedar` file in
 /// `policies/`, so this one is ours to overwrite.
@@ -58,7 +65,8 @@ impl Preset {
     pub fn describe(self) -> &'static str {
         match self {
             Preset::Open => {
-                "tools that only look things up run; tools that change something ask first"
+                "tools that only look things up run; tools that change something ask first, \
+                 and so does going online after reading your files or notes"
             }
             Preset::Ask => "every tool asks you first",
             Preset::Locked => "no tools; the bot only talks",
@@ -169,12 +177,101 @@ pub fn repeatable(project: &Path, tool: &str) -> bool {
     let Some(manifest) = manifest_of(project, tool) else {
         return false;
     };
-    let asks = manifest
+    !asks_user(project, &manifest) && !changes_things(&manifest)
+}
+
+/// Whether calls of this tool are put to the user every time. A tool that
+/// only sends words out carries the flag too, but under any preset other
+/// than "ask" AlwaysBot answers most of those calls itself.
+pub fn asks_user(project: &Path, manifest: &DocumentMut) -> bool {
+    let held = manifest
         .get("tool")
         .and_then(|tool| tool.get("human_approval"))
         .and_then(Item::as_bool)
         .unwrap_or(false);
-    !asks && !changes_things(&manifest)
+    held && (changes_things(manifest)
+        || !sends_words_out(manifest)
+        || current(project) == Some(Preset::Ask))
+}
+
+fn tool_name(manifest: &DocumentMut) -> Option<&str> {
+    manifest.get("tool")?.get("name")?.as_str()
+}
+
+/// The address a web tool calls, and whether it is on the public web. An
+/// address that cannot be read counts as public.
+fn is_on_the_web(manifest: &DocumentMut) -> bool {
+    manifest
+        .get("http")
+        .and_then(|http| http.get("url"))
+        .and_then(Item::as_str)
+        .is_some_and(|url| links::normalize(url) != Err(links::Refused::Private))
+}
+
+/// Whether a call of this tool carries words the model chose to the public
+/// web, although the tool only looks something up. A tool that takes only
+/// numbers (the weather) does not count, and neither does one that changes
+/// things, which asks every time anyway.
+pub fn sends_words_out(manifest: &DocumentMut) -> bool {
+    if changes_things(manifest) {
+        return false;
+    }
+    // These two may be served by a helper on this computer.
+    if matches!(
+        tool_name(manifest),
+        Some(web::SEARCH_TOOL | web::READER_TOOL)
+    ) {
+        return true;
+    }
+    let takes_words = manifest
+        .get("args")
+        .and_then(Item::as_table_like)
+        .is_some_and(|args| {
+            args.iter().any(|(_, arg)| {
+                !matches!(
+                    arg.get("type").and_then(Item::as_str),
+                    Some("number" | "integer" | "boolean")
+                )
+            })
+        });
+    takes_words && is_on_the_web(manifest)
+}
+
+/// Whether the installed `tool` is one that [`sends_words_out`].
+pub fn looks_up_online(project: &Path, tool: &str) -> bool {
+    manifest_of(project, tool).is_some_and(|manifest| sends_words_out(&manifest))
+}
+
+/// Whether all that `tool` can read is public: the web tools, and web
+/// services that are asked without a key of the user's. Anything else (files,
+/// local programs, accounts) and any doubt counts as private.
+pub fn reads_only_public(project: &Path, tool: &str) -> bool {
+    if matches!(
+        tool,
+        web::SEARCH_TOOL | web::READER_TOOL | web::BROWSER_TOOL
+    ) {
+        return true;
+    }
+    let Some(manifest) = manifest_of(project, tool) else {
+        return false;
+    };
+    let Some(capability) = manifest
+        .get("http")
+        .and_then(|http| http.get("capability"))
+        .and_then(Item::as_str)
+    else {
+        return false;
+    };
+    let without_key = fs::read_to_string(project.join("symbiont.toml"))
+        .ok()
+        .and_then(|text| text.parse::<DocumentMut>().ok())
+        .is_some_and(|settings| {
+            settings
+                .get("outbound")
+                .and_then(|outbound| outbound.get("capabilities")?.get(capability))
+                .is_some_and(|found| found.get("credential").is_none())
+        });
+    without_key && is_on_the_web(&manifest)
 }
 
 /// Whether `tool` only looks things up, whether or not it asks first. Any
@@ -197,14 +294,19 @@ fn manifest_of(project: &Path, tool: &str) -> Option<DocumentMut> {
         .ok()
 }
 
-/// Sets `human_approval` in one manifest's text: on when `ask_all` is set or
-/// the tool changes things, absent otherwise. Returns the new text when it
-/// differs.
-pub fn flag_manifest(text: &str, ask_all: bool) -> Result<Option<String>, String> {
+/// Sets `human_approval` in one manifest's text: on when `ask_all` is set,
+/// the tool changes things, or `hold_lookups` is set and the tool sends words
+/// out; absent otherwise. Returns the new text when it differs.
+pub fn flag_manifest(
+    text: &str,
+    ask_all: bool,
+    hold_lookups: bool,
+) -> Result<Option<String>, String> {
     let mut manifest = text
         .parse::<DocumentMut>()
         .map_err(|e| format!("not valid TOML: {e}"))?;
-    let wanted = ask_all || changes_things(&manifest);
+    let wanted =
+        ask_all || changes_things(&manifest) || (hold_lookups && sends_words_out(&manifest));
     let Some(tool) = manifest.get_mut("tool").and_then(Item::as_table_mut) else {
         return Err("it has no [tool] section".to_string());
     };
@@ -239,15 +341,20 @@ fn manifests(project: &Path) -> Vec<PathBuf> {
 
 /// Brings every manifest's approval flag in line. Returns the names of the
 /// files that changed. A manifest that cannot be read stops everything,
-/// because Symbiont would refuse to load the tool set anyway.
+/// because Symbiont would refuse to load the tool set anyway. Lookups on the
+/// web are held only when AlwaysBot has the token to answer for them;
+/// without it every search would wait until it ran out of time.
 pub fn sync_manifests(project: &Path, ask_all: bool) -> Result<Vec<String>, PermissionsError> {
+    let hold_lookups = symbiont_env::read(&symbiont_env::env_file(project))
+        .get(symbiont_env::API_TOKEN)
+        .is_some_and(|token| !token.is_empty());
     let mut changed = Vec::new();
     for path in manifests(project) {
         let text = fs::read_to_string(&path).map_err(|source| PermissionsError::Read {
             path: path.display().to_string(),
             source,
         })?;
-        let updated = flag_manifest(&text, ask_all)
+        let updated = flag_manifest(&text, ask_all, hold_lookups)
             .map_err(|e| PermissionsError::Invalid(format!("{}: {e}", path.display())))?;
         if let Some(updated) = updated {
             write(&path, &updated)?;
@@ -347,16 +454,16 @@ mod tests {
             .replace("name = \"weather\"", "name = \"send_mail\"")
             .replace("risk_tier = \"low\"", "risk_tier = \"high\"");
         for ask_all in [false, true] {
-            let updated = flag_manifest(&high, ask_all).unwrap().unwrap();
+            let updated = flag_manifest(&high, ask_all, false).unwrap().unwrap();
             assert!(updated.contains("human_approval = true"));
         }
-        assert_eq!(flag_manifest(READ, false).unwrap(), None);
+        assert_eq!(flag_manifest(READ, false, true).unwrap(), None);
     }
 
     #[test]
     fn a_hand_cleared_flag_on_a_changing_tool_is_put_back() {
         let text = WRITE.replace("[tool]\n", "[tool]\nhuman_approval = false\n");
-        let updated = flag_manifest(&text, false).unwrap().unwrap();
+        let updated = flag_manifest(&text, false, false).unwrap().unwrap();
         assert!(updated.contains("human_approval = true"));
     }
 
@@ -402,6 +509,68 @@ mod tests {
         }
         assert!(changes_things(&manifest("https://api.tavily.com/search/x")));
         assert!(changes_things(&manifest("https://example.com/search")));
+    }
+
+    const LOOKUP: &str = "[tool]\nname = \"places\"\n\n[args.name]\ntype = \"literal_text\"\n\n\
+                          [http]\ncapability = \"places\"\nmethod = \"GET\"\n\
+                          url = \"https://x.example/?q={name}\"\n";
+
+    #[test]
+    fn lookups_that_send_words_are_held_once_there_is_a_token() {
+        let dir = project();
+        fs::write(dir.path().join("tools/places.clad.toml"), LOOKUP).unwrap();
+        apply(dir.path(), Preset::Open).unwrap();
+        assert!(!flagged(dir.path(), "places"), "nobody could answer");
+        fs::write(
+            symbiont_env::env_file(dir.path()),
+            format!("{}=t0ken\n", symbiont_env::API_TOKEN),
+        )
+        .unwrap();
+        apply(dir.path(), Preset::Open).unwrap();
+        assert!(flagged(dir.path(), "places"));
+        assert!(!flagged(dir.path(), "weather"), "it takes no words");
+        // AlwaysBot answers for it, so it can be tried again; under "ask"
+        // the user does.
+        assert!(repeatable(dir.path(), "places"));
+        apply(dir.path(), Preset::Ask).unwrap();
+        assert!(!repeatable(dir.path(), "places"));
+    }
+
+    #[test]
+    fn tells_lookups_on_the_web_from_tools_at_home() {
+        let sends = |text: &str| sends_words_out(&text.parse().unwrap());
+        assert!(sends(LOOKUP));
+        assert!(!sends(&LOOKUP.replace("literal_text", "integer")));
+        assert!(!sends(&LOOKUP.replace("GET", "POST")), "asks every time");
+        assert!(!sends(
+            &LOOKUP.replace("https://x.example", "http://127.0.0.1:8123")
+        ));
+        assert!(!sends(
+            &LOOKUP.replace("https://x.example", "http://192.168.1.5")
+        ));
+        let search = LOOKUP
+            .replace("\"places\"", "\"search\"")
+            .replace("https://x.example", "http://127.0.0.1:8123");
+        assert!(sends(&search), "a helper here still asks the web");
+    }
+
+    #[test]
+    fn only_services_without_a_key_read_nothing_private() {
+        let dir = project();
+        fs::write(dir.path().join("tools/places.clad.toml"), LOOKUP).unwrap();
+        let settings = |more: &str| {
+            let text = format!("[outbound.capabilities.places]\ntool = \"places\"\n{more}");
+            fs::write(dir.path().join("symbiont.toml"), text).unwrap();
+        };
+        assert!(!reads_only_public(dir.path(), "places"), "not known");
+        settings("");
+        assert!(reads_only_public(dir.path(), "places"));
+        settings("credential = \"places\"\n");
+        assert!(!reads_only_public(dir.path(), "places"));
+        assert!(reads_only_public(dir.path(), "search"));
+        for tool in ["read_file", "light", "mcp_mail_list", "../x"] {
+            assert!(!reads_only_public(dir.path(), tool), "{tool}");
+        }
     }
 
     #[test]

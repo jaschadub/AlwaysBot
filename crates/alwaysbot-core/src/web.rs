@@ -988,7 +988,7 @@ mod tests {
         assert_eq!(plan.capability.query_keys, ["url"]);
         // Leaving "ask first" does not take the question away.
         assert_eq!(
-            crate::permissions::flag_manifest(&plan.manifest, false),
+            crate::permissions::flag_manifest(&plan.manifest, false, false),
             Ok(None)
         );
     }
