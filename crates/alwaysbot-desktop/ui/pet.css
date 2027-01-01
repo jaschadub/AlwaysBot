@@ -1982,6 +1982,34 @@ body.pet-page {
   stroke: rgb(0 0 0 / 55%);
   stroke-width: 1.5;
 }
+/* The grappling hook, up to a window that hangs too high to climb. */
+#rope.grappling .hook,
+#rope:not(.grappling) .grapple {
+  display: none;
+}
+#rope .grapple path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#rope .grapple .edge {
+  stroke: rgb(0 0 0 / 60%);
+  stroke-width: 5.5;
+}
+#rope .grapple .steel {
+  stroke: #b9c0cc;
+  stroke-width: 3;
+}
+/* Three whole turns in the time roam/hook.rs whirls it (WHIRL_STEPS), so
+   it points up when it flies off. */
+#rope.whirling .whirl {
+  animation: egg-whirl 0.4s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  #rope.whirling .whirl {
+    animation: none;
+  }
+}
 
 @keyframes egg-ta-da {
   0% {
@@ -1992,6 +2020,11 @@ body.pet-page {
   }
   100% {
     transform: none;
+  }
+}
+@keyframes egg-whirl {
+  to {
+    transform: rotate(360deg);
   }
 }
 @keyframes egg-fling {

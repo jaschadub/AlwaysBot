@@ -1225,8 +1225,21 @@
     // An svg element has no `hidden` property; the attribute does it.
     rope.toggleAttribute("hidden", !line);
     if (!line) return;
-    const x = line.hand_x + (line.anchor_x - line.hand_x) * line.shot;
-    const y = line.hand_y + (line.anchor_y - line.hand_y) * line.shot;
+    // The grappling hook is whirled round the hand on a short line before
+    // the throw (pet.css, egg-whirl), then flies as the rope's hook does.
+    rope.classList.toggle("grappling", line.grapple);
+    rope.classList.toggle("whirling", line.whirl > 0);
+    const shot = line.whirl > 0 ? 0 : line.shot;
+    const x = line.hand_x + (line.anchor_x - line.hand_x) * shot;
+    const y = line.hand_y - line.whirl + (line.anchor_y - line.hand_y) * shot;
+    if (line.grapple) {
+      rope.querySelector(".whirl").style.transformOrigin = `${line.hand_x}px ${line.hand_y}px`;
+      const turn = (Math.atan2(x - line.hand_x, line.hand_y - y) * 180) / Math.PI;
+      const size = (petHeight / 104).toFixed(2);
+      rope
+        .querySelector(".grapple")
+        .setAttribute("transform", `translate(${x},${y}) rotate(${turn.toFixed(1)}) scale(${size})`);
+    }
     for (const part of rope.querySelectorAll("line")) {
       part.setAttribute("x1", line.hand_x);
       part.setAttribute("y1", line.hand_y);

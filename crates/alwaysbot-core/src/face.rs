@@ -185,6 +185,7 @@ fn motion(trick: Option<(Trick, u32)>, mood: Mood, tick: u64) -> Motion {
         | Trick::Balloon
         | Trick::Shower
         | Trick::Copter
+        | Trick::Grapple
         | Trick::Visit => {
             motion.dy = [0, -1, 0, 1][(at / 2 % 4) as usize];
         }
