@@ -292,6 +292,7 @@ pub mod testing {
                 id: "call-1".to_string(),
                 tool: tool.to_string(),
                 arguments: vec![("room".to_string(), "kitchen".to_string())],
+                after_private: false,
             });
             queue
         }
@@ -335,6 +336,7 @@ mod tests {
             id: id.to_string(),
             tool: "set_light".to_string(),
             arguments: Vec::new(),
+            after_private: false,
         }
     }
 

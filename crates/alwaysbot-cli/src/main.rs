@@ -2183,6 +2183,12 @@ async fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Res
                 for note in home::sync(paths, &dir)? {
                     println!("  {note}");
                 }
+                // Installed tools may be from before a rule about asking.
+                alwaysbot_core::permissions::sync_manifests(
+                    &dir,
+                    alwaysbot_core::permissions::current(&dir)
+                        == Some(alwaysbot_core::permissions::Preset::Ask),
+                )?;
                 if skills::sync(paths, &dir)? {
                     println!("  skills on; `alwaysbot skills list` shows them");
                 }

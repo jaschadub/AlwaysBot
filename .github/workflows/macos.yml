@@ -12,6 +12,11 @@ on:
 permissions:
   contents: read
 
+# A newer push replaces a run that has not finished.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
 

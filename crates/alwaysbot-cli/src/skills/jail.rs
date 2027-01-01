@@ -125,14 +125,22 @@ fn only_tcp() -> Result<()> {
         SeccompCmpOp::Eq,
         libc::IPPROTO_SCTP,
     )?])?);
+    let mut refused = vec![
+        (libc::SYS_socket, rules),
+        // It can make sockets of its own.
+        (libc::SYS_io_uring_setup, Vec::new()),
+    ];
+    // Some kernels answer to a second set of numbers, those of the x32 ABI.
+    if cfg!(target_arch = "x86_64") {
+        const X32: i64 = 0x4000_0000;
+        let same: Vec<_> = refused
+            .iter()
+            .map(|(number, _)| (number | X32, Vec::new()))
+            .collect();
+        refused.extend(same);
+    }
     let filter = SeccompFilter::new(
-        [
-            (libc::SYS_socket, rules),
-            // It can make sockets of its own.
-            (libc::SYS_io_uring_setup, Vec::new()),
-        ]
-        .into_iter()
-        .collect(),
+        refused.into_iter().collect(),
         SeccompAction::Allow,
         SeccompAction::Errno(libc::EACCES as u32),
         std::env::consts::ARCH.try_into()?,

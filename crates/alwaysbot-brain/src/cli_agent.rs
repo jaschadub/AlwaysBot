@@ -780,7 +780,7 @@ impl Drop for PrivateFile {
 /// `{system}` placeholder the instructions go in front of the prompt.
 ///
 /// Other users of the computer can read a program's arguments, so Claude
-/// Code and Codex get the prompt on standard input, and Claude Code its
+/// Code, Codex and opencode get the prompt on standard input, and Claude Code its
 /// instructions in a file. The other agents have the text as an argument.
 fn fill(command: Vec<String>, request: &BrainRequest, prompt: String) -> Filled {
     let has_system_slot = command.iter().any(|arg| arg.contains("{system}"));
@@ -796,6 +796,7 @@ fn fill(command: Vec<String>, request: &BrainRequest, prompt: String) -> Filled 
         .unwrap_or_default();
     let claude = program == "claude" && command.iter().any(|arg| arg == "-p" || arg == "--print");
     let codex = program == "codex" && command.get(1).is_some_and(|arg| arg == "exec");
+    let opencode = program == "opencode" && command.get(1).is_some_and(|arg| arg == "run");
     let one_prompt = command.iter().filter(|arg| *arg == "{prompt}").count() == 1;
 
     let mut filled = Filled {
@@ -808,6 +809,11 @@ fn fill(command: Vec<String>, request: &BrainRequest, prompt: String) -> Filled 
             "{prompt}" if claude && one_prompt => filled.stdin = Some(prompt.clone()),
             "{prompt}" if codex && one_prompt => {
                 filled.arguments.push("-".to_string());
+                filled.stdin = Some(prompt.clone());
+            }
+            // Without a message opencode takes all of standard input as one.
+            "{prompt}" if opencode && one_prompt => {
+                filled.arguments.pop_if(|last| last == "--");
                 filled.stdin = Some(prompt.clone());
             }
             "{prompt}" => filled.arguments.push(prompt.clone()),
@@ -1131,32 +1137,31 @@ mod tests {
     }
 
     #[test]
-    fn opencode_gets_the_model_and_the_message_after_a_separator() {
+    fn opencode_gets_the_model_and_the_message_on_standard_input() {
         let config = alwaysbot_core::config::BrainConfig::default();
         let opencode = |model: &str| {
             CliAgentBrain::new("opencode", &config.opencode, model, Duration::from_secs(5))
                 .arguments(&request())
-                .arguments
         };
-        let args = opencode("ollama/qwen3:8b");
+        let filled = opencode("ollama/qwen3:8b");
         assert_eq!(
-            &args[..7],
+            filled.arguments,
             [
                 "opencode",
                 "run",
                 "--format",
                 "json",
                 "--model",
-                "ollama/qwen3:8b",
-                "--"
+                "ollama/qwen3:8b"
             ]
         );
-        assert_eq!(args[7], "be brief\n\nsay $(whoami); echo hi");
-        assert_eq!(args.len(), 8);
+        assert_eq!(
+            filled.stdin.as_deref(),
+            Some("be brief\n\nsay $(whoami); echo hi")
+        );
         // Without a model opencode picks its own.
-        let args = opencode("");
-        assert_eq!(&args[..5], ["opencode", "run", "--format", "json", "--"]);
-        assert_eq!(args.len(), 6);
+        let args = opencode("").arguments;
+        assert_eq!(args, ["opencode", "run", "--format", "json"]);
     }
 
     /// A stand-in `opencode` program that prints `lines`.

@@ -7827,6 +7827,7 @@ mod tests {
                 id: "h-1".to_string(),
                 tool: "set_light".to_string(),
                 arguments: vec![("state".to_string(), "on".to_string())],
+                after_private: false,
             }])
         }
 

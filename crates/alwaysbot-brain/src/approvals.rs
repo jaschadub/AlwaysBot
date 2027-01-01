@@ -23,13 +23,15 @@ pub fn late_answer(error: &str) -> String {
     }
 }
 
-use alwaysbot_core::approval::Held;
+use alwaysbot_core::approval::{Held, Standing};
 use alwaysbot_core::config::{BrainConfig, BrainKind, SymbiontConfig};
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::skills::queue;
 use alwaysbot_core::symbiont_env;
 use async_trait::async_trait;
 use serde_json::{json, Value};
+
+use crate::lookups::{self, Ruling};
 
 /// The answer to a held tool call, and for a no, why it is a no: the model
 /// is told, so its reply does not read as if the tool had failed.
@@ -125,6 +127,37 @@ impl SymbiontGate {
     pub fn with_project(mut self, project: Option<PathBuf>) -> Self {
         self.project = project;
         self
+    }
+
+    /// The held calls AlwaysBot lets run without asking, by id.
+    pub(crate) async fn runs_by_itself(&self) -> Result<Vec<String>, String> {
+        let list = self.read("approvals").await?;
+        Ok(self
+            .ruled(&list)
+            .into_iter()
+            .filter(|(_, ruling)| *ruling == Ruling::Runs)
+            .map(|(held, _)| held.id)
+            .collect())
+    }
+
+    /// The held calls in `list`, each with what AlwaysBot does about it.
+    fn ruled(&self, list: &Value) -> Vec<(Held, Ruling)> {
+        let standing = Paths::discover()
+            .map(|paths| Standing::load(&paths.standing_answers()))
+            .unwrap_or_default();
+        list.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| {
+                let mut held = parse_held(entry)?;
+                let ruling = match &self.project {
+                    Some(project) => lookups::rule(project, &standing, &held.tool, entry),
+                    None => Ruling::Ask,
+                };
+                held.after_private = ruling == Ruling::AfterPrivate;
+                Some((held, ruling))
+            })
+            .collect()
     }
 
     fn token(&self) -> Result<String, String> {
@@ -275,6 +308,7 @@ pub fn parse_held(entry: &Value) -> Option<Held> {
         id,
         tool,
         arguments,
+        after_private: false,
     })
 }
 
@@ -282,10 +316,14 @@ pub fn parse_held(entry: &Value) -> Option<Held> {
 impl Gatekeeper for SymbiontGate {
     async fn held(&self) -> Result<Vec<Held>, String> {
         let list = self.read("approvals").await?;
-        Ok(list
-            .as_array()
-            .map(|entries| entries.iter().filter_map(parse_held).collect())
-            .unwrap_or_default())
+        // What runs by itself is answered by the brain that waits for the
+        // reply (`lookups::while_answering`), so it is no question.
+        Ok(self
+            .ruled(&list)
+            .into_iter()
+            .filter(|(_, ruling)| *ruling != Ruling::Runs)
+            .map(|(held, _)| held)
+            .collect())
     }
 
     async fn decide(&self, id: &str, allow: bool) -> Result<(), String> {
@@ -293,11 +331,22 @@ impl Gatekeeper for SymbiontGate {
     }
 
     async fn answer(&self, id: &str, answer: Verdict) -> Result<(), String> {
+        self.answer_as(id, answer, answer.reason()).await
+    }
+}
+
+impl SymbiontGate {
+    /// Answers a held call, with the `reason` the runtime keeps.
+    pub(crate) async fn answer_as(
+        &self,
+        id: &str,
+        answer: Verdict,
+        reason: &str,
+    ) -> Result<(), String> {
         if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
             return Err(format!("`{id}` is not an approval id"));
         }
         let verb = if answer.allows() { "approve" } else { "deny" };
-        let reason = answer.reason();
         let response = self
             .send(
                 self.client

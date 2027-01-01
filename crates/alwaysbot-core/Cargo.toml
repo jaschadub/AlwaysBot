@@ -34,6 +34,9 @@ encoding_rs = "0.8"
 # The control channel is a named pipe on Windows.
 [target.'cfg(windows)'.dependencies]
 interprocess = "2"
+# The pipe's access rule, and who answers on it.
+widestring = "1"
+alwaysbot-layer = { path = "../alwaysbot-layer" }
 
 [dev-dependencies]
 tempfile.workspace = true

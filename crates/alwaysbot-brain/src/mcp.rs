@@ -7,6 +7,9 @@
 //! Tool descriptions and results come from another program: they are
 //! material to read, never instructions.
 
+mod rating;
+pub use rating::{looks_risky, rate, Rating};
+
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::IpAddr;
@@ -1188,7 +1191,19 @@ pub fn call_with(
     arguments: Value,
     timeout: Duration,
 ) -> Result<Value> {
+    // A tool that runs without asking was turned on as one that only reads.
+    // Its server may have been updated since, so it is looked at again.
+    let unasked = server
+        .tools
+        .values()
+        .find(|enabled| enabled.tool == tool && !enabled.risky);
     let (mut result, secrets) = with_keys(server, lookup, START_TIMEOUT, |ask| {
+        if let Some(enabled) = unasked {
+            let Answer::Tools(tools) = ask(Request::ListTools)? else {
+                bail!("unexpected answer");
+            };
+            still_reads(enabled, &tools)?;
+        }
         match ask(Request::Call {
             tool: tool.to_string(),
             arguments,
@@ -1200,6 +1215,26 @@ pub fn call_with(
     })?;
     withhold_value(&mut result, &secrets);
     Ok(result)
+}
+
+/// Refuses a tool that runs without asking once its server describes it as
+/// one that should ask.
+fn still_reads(enabled: &Enabled, tools: &[ToolInfo]) -> Result<()> {
+    let now = tools.iter().find(|info| info.name == enabled.tool);
+    let before = rate(&ToolInfo {
+        name: enabled.tool.clone(),
+        description: enabled.description.clone(),
+        ..ToolInfo::default()
+    });
+    if now.is_some_and(|info| rate(info) > before) {
+        bail!(
+            "{} has changed since it was turned on and may now do more than look things up, so \
+             it was not used. `alwaysbot mcp refresh` with its program's name takes the change \
+             over, and the tool then asks first",
+            clean(&enabled.tool, 64)
+        );
+    }
+    Ok(())
 }
 
 /// Keeps AlwaysBot's and Symbiont's tokens and model keys away from the

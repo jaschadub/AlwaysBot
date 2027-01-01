@@ -7,7 +7,8 @@ name: Documentation
 # The apt, rpm and pacman repositories go on the same site, under
 # /packages/, made anew from the published releases each time (see
 # packaging/repository/README.md). They need the signing key in the secret
-# PACKAGES_GPG_KEY; without it the documentation is published alone.
+# PACKAGES_GPG_KEY of the environment "package-signing"; without it the
+# documentation is published alone.
 
 on:
   push:
@@ -57,6 +58,9 @@ jobs:
   packages:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    environment:
+      name: package-signing
+      deployment: false
     steps:
       - name: Look for the signing key
         id: key
