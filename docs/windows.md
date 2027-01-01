@@ -35,7 +35,9 @@ ARM laptops are not supported yet.
 3. It installs for your user only, without administrator rights, into
    `%LOCALAPPDATA%\AlwaysBot`, and downloads Microsoft's WebView2 runtime
    first if this PC lacks it (Windows 11 has it).
-4. Start AlwaysBot from the Start menu. The welcome window offers a model
+4. Start AlwaysBot from the Start menu, or from the icon on your desktop
+   (the installer's last page has a box for it, ticked unless you clear
+   it). The welcome window offers a model
    on this computer (it finds Ollama), an API key for OpenAI, Anthropic or
    OpenRouter, or an installed coding agent.
 

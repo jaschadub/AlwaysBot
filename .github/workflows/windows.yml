@@ -83,6 +83,19 @@ jobs:
           "$setup" //S
           sleep 10
           ls -la "$LOCALAPPDATA/AlwaysBot"
+      - name: AlwaysBot is in the Start menu and on the desktop
+        shell: pwsh
+        run: |
+          # Silently, the installer makes both shortcuts itself; by hand, the
+          # desktop one is a box on its last page, ticked from the start.
+          $shell = New-Object -ComObject WScript.Shell
+          foreach ($folder in 'Programs', 'Desktop') {
+            $link = Join-Path ([Environment]::GetFolderPath($folder)) 'AlwaysBot.lnk'
+            if (-not (Test-Path $link)) { throw "no AlwaysBot icon in $folder" }
+            $target = $shell.CreateShortcut($link).TargetPath
+            if ($target -notlike '*\alwaysbot-desktop.exe') { throw "$link starts $target" }
+            Write-Host "$link starts $target"
+          }
       - name: The installed command line program runs
         run: |
           "$LOCALAPPDATA/AlwaysBot/alwaysbot.exe" --version

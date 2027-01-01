@@ -64,6 +64,11 @@ jobs:
             -- --locked
       - name: Show the build number
         run: plutil -extract CFBundleVersion raw target/release/bundle/macos/AlwaysBot.app/Contents/Info.plist
+      - name: Check that the app has its icon
+        run: |
+          app=target/release/bundle/macos/AlwaysBot.app/Contents
+          icon=$(plutil -extract CFBundleIconFile raw "$app/Info.plist")
+          file "$app/Resources/$icon" | grep 'Mac OS X icon'
       # Without this entitlement macOS denies the microphone without asking.
       - name: Check that the app may ask for the microphone
         run: |

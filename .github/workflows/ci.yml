@@ -44,3 +44,18 @@ jobs:
           # Shared runners often hit GitHub's anonymous API limit.
           GITHUB_TOKEN: ${{ github.token }}
         run: bash install.sh --dry-run
+      # The packages carry an app menu entry; these two get theirs here.
+      - name: The AppImage and the tarball end up in the app menu with an icon
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq desktop-file-utils libasound2t64 libwebkit2gtk-4.1-0 libayatana-appindicator3-1 libxdo3
+          for format in appimage tarball; do
+            export HOME="$RUNNER_TEMP/home $format"
+            [ "$format" = appimage ] || HOME="$RUNNER_TEMP/home-$format"
+            export XDG_DATA_HOME="$HOME/.local/share"
+            mkdir -p "$HOME"
+            bash install.sh --yes --no-updates --format "$format"
+            desktop-file-validate "$XDG_DATA_HOME/applications/alwaysbot.desktop"
+            find "$XDG_DATA_HOME/icons/hicolor" -name alwaysbot.png | grep .
+          done
