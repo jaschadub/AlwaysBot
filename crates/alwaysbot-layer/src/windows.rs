@@ -7,16 +7,20 @@ use windows_sys::Win32::Graphics::Dwm::{
 use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
 };
+use windows_sys::Win32::System::Com::{
+    CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+};
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
 };
 use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows_sys::Win32::System::SystemInformation::GetTickCount;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetClassNameW, GetCursorPos, GetShellWindow, GetWindowLongW, GetWindowRect,
     GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    SW_SHOWNORMAL, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
 /// A visible frame in physical desktop pixels. Only our own windows need
@@ -182,5 +186,75 @@ pub fn copy_text(owner: isize, text: &str) -> bool {
         }
         CloseClipboard();
         taken
+    }
+}
+
+/// Opens a web address, file or folder with the program Windows uses for
+/// it. There is no command line, so nothing in `target` is read as one.
+pub fn open(target: &str) -> std::io::Result<()> {
+    if target.contains('\0') {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    }
+    let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
+    let (verb, target) = (wide("open"), wide(&plain_path(target)));
+    // What opens it may need COM, set up the way the shell wants it, which
+    // the calling thread may not have.
+    let opened = std::thread::spawn(move || {
+        // SAFETY: both strings end in a zero and outlive the call, the other
+        // pointers may be null, and COM is closed only if it was opened.
+        unsafe {
+            let com = CoInitializeEx(
+                std::ptr::null(),
+                (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+            );
+            let result = ShellExecuteW(
+                std::ptr::null_mut(),
+                verb.as_ptr(),
+                target.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            ) as isize;
+            let error = std::io::Error::last_os_error();
+            if com >= 0 {
+                CoUninitialize();
+            }
+            // Above 32 it worked, by its documentation.
+            if result > 32 {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        }
+    });
+    opened
+        .join()
+        .unwrap_or_else(|_| Err(std::io::Error::other("the opener stopped")))
+}
+
+/// A full path as Rust gives it (`\\?\C:\x`, `\\?\UNC\server\x`) the
+/// way programs write it: many do not open the other form.
+fn plain_path(target: &str) -> String {
+    match target.strip_prefix(r"\\?\") {
+        Some(rest) => match rest.strip_prefix(r"UNC\") {
+            Some(share) => format!(r"\\{share}"),
+            None => rest.to_string(),
+        },
+        None => target.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain_path;
+
+    #[test]
+    fn full_paths_are_written_the_usual_way() {
+        assert_eq!(plain_path(r"\\?\C:\Notes\a.md"), r"C:\Notes\a.md");
+        assert_eq!(plain_path(r"\\?\UNC\nas\notes"), r"\\nas\notes");
+        assert_eq!(
+            plain_path("https://example.org/?a=1&b=2"),
+            "https://example.org/?a=1&b=2"
+        );
     }
 }

@@ -456,6 +456,7 @@ pub(crate) const APPIMAGE_ONLY: &[&str] = &[
 /// or `open` on a Mac), which starts the default browser or program; as
 /// one argument, never through a shell. Nothing is ever shown in one of
 /// AlwaysBot's own windows.
+#[cfg(not(windows))]
 pub(crate) fn hand_to_opener(target: &str) -> std::io::Result<()> {
     let opener = if cfg!(target_os = "macos") {
         "open"
@@ -480,6 +481,12 @@ pub(crate) fn hand_to_opener(target: &str) -> std::io::Result<()> {
         let _ = child.wait();
     });
     Ok(())
+}
+
+/// The same on Windows, which has no such program but a call.
+#[cfg(windows)]
+pub(crate) fn hand_to_opener(target: &str) -> std::io::Result<()> {
+    alwaysbot_layer::windows::open(target)
 }
 
 /// Opens a source line's link to one of the user's notes, from the chat:
