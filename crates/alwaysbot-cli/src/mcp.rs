@@ -522,7 +522,7 @@ pub fn tighten(paths: &Paths, project: &Path) -> Result<Vec<String>> {
                     .with_context(|| format!("{} is not valid TOML", manifest.display()))?;
                 document["tool"]["risk_tier"] = toml_edit::value("high");
                 document["tool"]["human_approval"] = toml_edit::value(true);
-                std::fs::write(&manifest, document.to_string())
+                alwaysbot_core::private::replace(&manifest, document.to_string())
                     .with_context(|| format!("could not write {}", manifest.display()))?;
             }
             enabled.risky = true;

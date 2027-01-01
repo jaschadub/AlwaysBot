@@ -442,7 +442,7 @@ pub(crate) fn read_project(project: &Path) -> Result<DocumentMut> {
 
 pub(crate) fn write_project(project: &Path, document: &DocumentMut) -> Result<()> {
     let path = project.join("symbiont.toml");
-    fs::write(&path, document.to_string())
+    alwaysbot_core::private::replace(&path, document.to_string())
         .with_context(|| format!("could not write {}", path.display()))
 }
 
@@ -459,7 +459,8 @@ pub fn ensure_outbound(project: &Path) -> Result<bool> {
     }
     text.push_str(OUTBOUND);
     let path = project.join("symbiont.toml");
-    fs::write(&path, text).with_context(|| format!("could not write {}", path.display()))?;
+    alwaysbot_core::private::replace(&path, text)
+        .with_context(|| format!("could not write {}", path.display()))?;
     Ok(true)
 }
 
@@ -577,7 +578,7 @@ pub fn add_api(project: &Path, api: &NewApi) -> Result<Plan> {
         fs::create_dir_all(folder)
             .with_context(|| format!("could not create {}", folder.display()))?;
     }
-    fs::write(&manifest, &plan.manifest)
+    alwaysbot_core::private::replace(&manifest, &plan.manifest)
         .with_context(|| format!("could not write {}", manifest.display()))?;
     write_project(project, &document)?;
     // Under "ask first" a new tool asks too, like every other.
@@ -639,7 +640,7 @@ pub fn install_local(project: &Path, tool: &LocalTool) -> Result<()> {
         fs::create_dir_all(folder)
             .with_context(|| format!("could not create {}", folder.display()))?;
     }
-    fs::write(&manifest, &tool.manifest)
+    alwaysbot_core::private::replace(&manifest, &tool.manifest)
         .with_context(|| format!("could not write {}", manifest.display()))?;
     write_project(project, &document)?;
     permissions::sync_manifests(project, permissions::current(project) == Some(Preset::Ask))?;

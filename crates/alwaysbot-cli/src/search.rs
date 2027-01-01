@@ -63,7 +63,7 @@ pub fn write_tool(project: &Path, plan: &ToolPlan) -> Result<()> {
         std::fs::create_dir_all(folder)
             .with_context(|| format!("could not create {}", folder.display()))?;
     }
-    std::fs::write(&manifest, &plan.manifest)
+    alwaysbot_core::private::replace(&manifest, &plan.manifest)
         .with_context(|| format!("could not write {}", manifest.display()))?;
     tools::write_project(project, &document)?;
     if permissions::current(project) == Some(Preset::Ask) {
@@ -90,7 +90,7 @@ pub fn refresh_description(project: &Path) -> Result<bool> {
         return Ok(false);
     }
     tool["description"] = value(web::SEARCH_DESCRIPTION);
-    std::fs::write(&manifest, document.to_string())
+    alwaysbot_core::private::replace(&manifest, document.to_string())
         .with_context(|| format!("could not write {}", manifest.display()))?;
     Ok(true)
 }

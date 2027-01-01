@@ -154,7 +154,7 @@ pub fn prepare_project(project: &Path) -> Result<()> {
         if let Some(parent) = policy.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(&policy, POLICY)
+        alwaysbot_core::private::replace(&policy, POLICY)
             .with_context(|| format!("could not write {}", policy.display()))?;
     }
     Ok(())

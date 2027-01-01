@@ -774,7 +774,7 @@ pub fn remove_fact(vault: &Vault, fact: &str) -> std::io::Result<bool> {
     if kept.len() == text.lines().count() {
         return Ok(false);
     }
-    fs::write(&path, format!("{}\n", kept.join("\n")))?;
+    crate::private::replace(&path, format!("{}\n", kept.join("\n")))?;
     Ok(true)
 }
 
@@ -830,7 +830,7 @@ pub fn rewrite_journal(
         }
         if count > 0 {
             if apply {
-                fs::write(&path, format!("{}\n", kept.join("\n")))?;
+                crate::private::replace(&path, format!("{}\n", kept.join("\n")))?;
             }
             changed.push((path, count));
         }
