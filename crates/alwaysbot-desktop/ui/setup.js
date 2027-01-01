@@ -106,7 +106,12 @@
     const step = page.step;
     for (const server of page.servers) {
       for (const m of server.models) {
-        const value = { brain: "direct", base_url: server.base_url, model: m.name };
+        const value = {
+          brain: "direct",
+          base_url: server.base_url,
+          model: m.name,
+          key_env: server.key_env,
+        };
         const size = m.size ? `, ${gb(m.size)}` : "";
         const element = option(JSON.stringify(value), `${m.name} (${server.name}${size})`);
         if (step.step === "use" && step.base_url === server.base_url && step.model === m.name) {
@@ -126,6 +131,7 @@
     byId("download_row").hidden = step.step !== "download";
     const missing = ["start_ollama", "install_ollama"].includes(step.step);
     byId("install_row").hidden = !missing;
+    showUnsloth();
 
     if (step.step === "use") {
       const names = servers.map((s) => s.name).join(" and ");
@@ -141,6 +147,8 @@
           download.append(element);
         }
       }
+    } else if (step.step === "unsloth") {
+      found.textContent = "Found Unsloth.";
     } else {
       const d = step.download;
       found.textContent =
@@ -166,6 +174,39 @@
         `AlwaysBot notices when it runs and then offers ${d.model} (${d.label}, ${d.about}).`;
     }
     keepChecking(missing);
+  }
+
+  // Unsloth runs but cannot answer yet, whatever else was found.
+  function showUnsloth() {
+    const server = page.servers.find((s) => s.waiting);
+    byId("unsloth_row").hidden = !server;
+    if (!server) return;
+    const token = server.waiting === "token";
+    byId("unsloth_token_row").hidden = !token;
+    byId("unsloth_text").textContent = token
+      ? "Unsloth runs on this computer and wants an access token. Make one in Unsloth under Settings, API & Deploy, Access tokens, and paste it here."
+      : "Unsloth runs on this computer but has no model loaded. Load one in Unsloth, then press Look again.";
+  }
+
+  async function connectUnsloth() {
+    const server = page?.servers.find((s) => s.waiting === "token");
+    const input = byId("unsloth_token");
+    const said = byId("unsloth_status");
+    const button = byId("unsloth_connect");
+    if (!server || button.disabled) return;
+    button.disabled = true;
+    said.classList.remove("bad");
+    said.textContent = "Asking Unsloth…";
+    try {
+      await invoke("connect_unsloth", { baseUrl: server.base_url, token: input.value });
+      input.value = "";
+      said.textContent = "";
+      await scan();
+    } catch (error) {
+      said.classList.add("bad");
+      said.textContent = String(error);
+    }
+    button.disabled = false;
   }
 
   function keepChecking(on) {
@@ -392,6 +433,7 @@
         service: choice.service,
         baseUrl: choice.base_url,
         model: choice.model,
+        keyEnv: choice.key_env ?? "",
       });
     } catch (error) {
       hello.classList.add("bad");
@@ -503,6 +545,13 @@
     }
   });
   byId("check_key").addEventListener("click", checkKey);
+  byId("unsloth_connect").addEventListener("click", connectUnsloth);
+  byId("unsloth_token").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      connectUnsloth();
+    }
+  });
   byId("server_check").addEventListener("click", checkServer);
   byId("server_url").addEventListener("input", update);
   byId("server_url").addEventListener("keydown", (event) => {
@@ -576,6 +625,7 @@
           service: choice.service,
           base_url: choice.base_url,
           model: choice.model,
+          key_env: choice.key_env ?? "",
         },
       });
     } catch (error) {

@@ -13,7 +13,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::mpsc::unbounded_channel;
 
-use crate::{Brain, BrainRequest, DirectBrain};
+use crate::{unsloth, Brain, BrainRequest, DirectBrain};
 
 /// A local model server AlwaysBot knows how to find.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,8 +25,10 @@ pub struct KnownServer {
 }
 
 /// The servers looked for, most common first. Port 8080 is shared by
-/// llama.cpp's server and LocalAI.
-pub const KNOWN_SERVERS: [KnownServer; 5] = [
+/// llama.cpp's server and LocalAI. Unsloth is recognized on any of these
+/// ports (its Docker image uses 8000), and 8888 is asked only for Unsloth,
+/// since other programs such as Jupyter use it too.
+pub const KNOWN_SERVERS: [KnownServer; 6] = [
     KnownServer {
         name: "Ollama",
         port: 11434,
@@ -52,6 +54,11 @@ pub const KNOWN_SERVERS: [KnownServer; 5] = [
         port: 1337,
         ollama: false,
     },
+    KnownServer {
+        name: unsloth::NAME,
+        port: 8888,
+        ollama: false,
+    },
 ];
 
 /// A model a server has.
@@ -70,6 +77,21 @@ pub struct FoundServer {
     pub base_url: String,
     pub ollama: bool,
     pub models: Vec<LocalModel>,
+    /// The variable holding the key the models were listed with; empty
+    /// when the server wants none.
+    pub key_env: String,
+    /// What the user has to do before this server can answer.
+    pub waiting: Option<Waiting>,
+}
+
+/// Why a server that was found cannot answer yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Waiting {
+    /// It wants an access token, or refused the saved one.
+    Token,
+    /// It has no model loaded.
+    Model,
 }
 
 /// A server and model to answer with.
@@ -77,6 +99,8 @@ pub struct FoundServer {
 pub struct Pick {
     pub base_url: String,
     pub model: String,
+    /// As in [`FoundServer::key_env`].
+    pub key_env: String,
 }
 
 /// A model worth downloading when none is installed.
@@ -186,9 +210,11 @@ pub(crate) fn ollama_models(listing: &Value) -> Option<Vec<LocalModel>> {
 /// The models of an OpenAI-style `/v1/models` answer.
 pub(crate) fn openai_models(listing: &Value) -> Option<Vec<LocalModel>> {
     let models = listing["data"].as_array()?;
+    let from_unsloth = models.iter().any(unsloth::its_own);
     Some(
         models
             .iter()
+            .filter(|model| !from_unsloth || unsloth::answers_now(model))
             .filter_map(|model| model["id"].as_str())
             .map(|name| LocalModel {
                 name: name.to_string(),
@@ -220,6 +246,7 @@ pub fn pick(found: &[FoundServer], configured: &str) -> Option<Pick> {
                 .map(|m| Pick {
                     base_url: server.base_url.clone(),
                     model: m.name.clone(),
+                    key_env: server.key_env.clone(),
                 })
         })
     };
@@ -247,6 +274,12 @@ pub enum NextStep {
         base_url: String,
         download: Download,
     },
+    /// Unsloth runs and can answer once it has what it is waiting for.
+    Unsloth {
+        base_url: String,
+        waiting: Waiting,
+        download: Download,
+    },
     /// Ollama is installed but not running.
     StartOllama { download: Download },
     /// No model server at all: point to Ollama.
@@ -267,6 +300,14 @@ pub fn next_step(
     if let Some(ollama) = found.iter().find(|server| server.ollama) {
         return NextStep::Download {
             base_url: ollama.base_url.clone(),
+            download,
+        };
+    }
+    let waiting = found.iter().find_map(|s| Some((s, s.waiting?)));
+    if let Some((server, waiting)) = waiting {
+        return NextStep::Unsloth {
+            base_url: server.base_url.clone(),
+            waiting,
             download,
         };
     }
@@ -424,6 +465,17 @@ async fn get_json(client: &reqwest::Client, url: &str) -> Option<Value> {
 /// Asks one server at `origin` (such as `http://127.0.0.1:11434`).
 pub async fn probe(origin: &str, server: KnownServer) -> Option<FoundServer> {
     let client = client(Duration::from_millis(1500));
+    if !server.ollama {
+        // Unsloth takes up to a second to say what it is while it starts.
+        let asked = unsloth::is_unsloth(&client, origin);
+        let asked = tokio::time::timeout(Duration::from_millis(2500), asked).await;
+        if matches!(asked, Ok(Ok(true))) {
+            return unsloth::look(&client, origin, unsloth::saved_token().as_deref()).await;
+        }
+        if server.name == unsloth::NAME {
+            return None;
+        }
+    }
     let models = if server.ollama {
         match get_json(&client, &format!("{origin}/api/tags")).await {
             Some(listing) => ollama_models(&listing),
@@ -444,11 +496,13 @@ pub async fn probe(origin: &str, server: KnownServer) -> Option<FoundServer> {
             .into_iter()
             .filter(|m| is_chat_model(&m.name))
             .collect(),
+        key_env: String::new(),
+        waiting: None,
     })
 }
 
-/// Looks for every known server on this computer at once. Takes at most
-/// a second and a half.
+/// Looks for every known server on this computer at once. Takes a few
+/// seconds at most.
 pub async fn scan() -> Vec<FoundServer> {
     let probes = KNOWN_SERVERS.iter().map(|server| async move {
         probe(&format!("http://127.0.0.1:{}", server.port), *server).await
@@ -578,6 +632,8 @@ mod tests {
                     size: None,
                 })
                 .collect(),
+            key_env: String::new(),
+            waiting: None,
         }
     }
 
@@ -749,6 +805,44 @@ mod tests {
         let found = probe(&mock.uri(), KNOWN_SERVERS[1]).await.unwrap();
         assert_eq!(found.name, "LM Studio");
         assert_eq!(found.models[0].name, "qwen3-8b");
+    }
+
+    #[tokio::test]
+    async fn unsloth_is_told_apart_by_its_health_page() {
+        let token = json!([]);
+        let mock = unsloth::tests::stand_in("t", token).await;
+        // On its own port and on vLLM's, which its Docker image uses.
+        for server in [KNOWN_SERVERS[3], KNOWN_SERVERS[5]] {
+            let found = probe(&mock.uri(), server).await.unwrap();
+            assert_eq!(found.name, "Unsloth");
+            assert_eq!(found.waiting, Some(Waiting::Token));
+        }
+        // Another program on Unsloth's port is left alone.
+        let other = MockServer::start().await;
+        Mock::given(path("/v1/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [{"id": "x"}]})))
+            .mount(&other)
+            .await;
+        assert_eq!(probe(&other.uri(), KNOWN_SERVERS[5]).await, None);
+    }
+
+    #[test]
+    fn a_waiting_unsloth_comes_before_installing_ollama() {
+        let mut waiting = server("http://u/v1", &[]);
+        waiting.waiting = Some(Waiting::Token);
+        assert_eq!(
+            next_step(&[waiting.clone()], "x", true, None),
+            NextStep::Unsloth {
+                base_url: "http://u/v1".to_string(),
+                waiting: Waiting::Token,
+                download: DOWNLOADS[0],
+            }
+        );
+        let found = [waiting, server("http://a/v1", &["qwen3:8b"])];
+        assert!(matches!(
+            next_step(&found, "x", true, None),
+            NextStep::Use(_)
+        ));
     }
 
     #[tokio::test]

@@ -1189,8 +1189,24 @@ async fn setup_hello(
     service: Option<String>,
     base_url: String,
     model: String,
+    key_env: Option<String>,
 ) -> Result<String, String> {
-    setup::hello(&name, service.as_deref().unwrap_or(""), &base_url, &model).await
+    setup::hello(
+        &name,
+        service.as_deref().unwrap_or(""),
+        &base_url,
+        &model,
+        key_env.as_deref().unwrap_or(""),
+    )
+    .await
+}
+
+/// Tries an access token on the Unsloth found on this computer and saves it
+/// when it works.
+#[tauri::command]
+async fn connect_unsloth(base_url: String, token: String) -> Result<(), String> {
+    let (paths, _) = load_config()?;
+    alwaysbot_brain::unsloth::connect(&paths.home, &base_url, &token).await
 }
 
 /// Checks an API key for a cloud service, saves it when it works and lists
@@ -2244,6 +2260,7 @@ fn main() {
             setup_download,
             setup_hello,
             check_service_key,
+            connect_unsloth,
             setup_start_ollama,
             symbiont_set_up,
             open_known_page,

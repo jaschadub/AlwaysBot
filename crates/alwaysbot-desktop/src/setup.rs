@@ -6,6 +6,7 @@
 //! only turns the user's picks into configuration.
 
 use alwaysbot_brain::discover::{self, Download, FoundServer, NextStep, Progress, DOWNLOADS};
+use alwaysbot_brain::unsloth;
 use alwaysbot_core::config::{BrainKind, Config, DirectConfig};
 use alwaysbot_core::persona::Persona;
 use serde::{Deserialize, Serialize};
@@ -82,6 +83,10 @@ pub struct SetupChoice {
     pub service: String,
     pub base_url: String,
     pub model: String,
+    /// For a model on this computer: the variable holding its server's key,
+    /// as the scan said.
+    #[serde(default)]
+    pub key_env: String,
 }
 
 fn agent_label(kind: BrainKind) -> &'static str {
@@ -184,13 +189,24 @@ pub async fn download(
 
 /// The direct brain's settings for a model on this computer or, with a
 /// service's id, in the cloud.
-fn direct_config(service: &str, base_url: &str, model: &str) -> Result<DirectConfig, String> {
+///
+/// `key_env` is what the scan gave with the server; only Unsloth's is taken,
+/// and only for this computer, so the page cannot send another key somewhere.
+fn direct_config(
+    service: &str,
+    base_url: &str,
+    model: &str,
+    key_env: &str,
+) -> Result<DirectConfig, String> {
     let mut config = DirectConfig {
         model: model.trim().to_string(),
         ..DirectConfig::default()
     };
     if service.is_empty() {
         config.base_url = check_url(base_url)?.to_string();
+        if key_env == unsloth::KEY_VAR && is_loopback(base_url) {
+            config.api_key_env = key_env.to_string();
+        }
     } else {
         let provider = CloudProvider::by_id(service).ok_or("unknown service")?;
         config.base_url = provider.base_url.to_string();
@@ -207,8 +223,9 @@ pub async fn hello(
     service: &str,
     base_url: &str,
     model: &str,
+    key_env: &str,
 ) -> Result<String, String> {
-    let config = direct_config(service, base_url, model)?;
+    let config = direct_config(service, base_url, model, key_env)?;
     if config.model.is_empty() {
         return Err("pick a model first".to_string());
     }
@@ -279,7 +296,12 @@ pub fn apply_to(
             server.model = model.to_string();
         }
         BrainKind::Direct => {
-            let picked = direct_config(&choice.service, &choice.base_url, &choice.model)?;
+            let picked = direct_config(
+                &choice.service,
+                &choice.base_url,
+                &choice.model,
+                &choice.key_env,
+            )?;
             if picked.model.is_empty() {
                 return Err("pick a model first".to_string());
             }
@@ -290,13 +312,14 @@ pub fn apply_to(
             }
             let direct = &mut next.brain.direct;
             let was_cloud = CloudProvider::by_url(&direct.base_url).is_some();
-            if picked.api_key_env.is_empty() && was_cloud {
-                // Back on this computer: no key, and the usual warmth.
-                direct.api_key_env.clear();
-                direct.temperature = DirectConfig::default().temperature;
-            } else if !picked.api_key_env.is_empty() {
-                direct.api_key_env = picked.api_key_env;
+            let to_cloud = !choice.service.is_empty();
+            if was_cloud || to_cloud {
+                // The usual warmth on this computer, the service's own there.
                 direct.temperature = picked.temperature;
+            }
+            if was_cloud || direct.base_url != picked.base_url || !picked.api_key_env.is_empty() {
+                // A key belongs to one server.
+                direct.api_key_env = picked.api_key_env;
             }
             direct.base_url = picked.base_url;
             direct.model = picked.model;
@@ -337,6 +360,7 @@ mod tests {
             service: String::new(),
             base_url: "http://127.0.0.1:11434/v1".to_string(),
             model: model.to_string(),
+            key_env: String::new(),
         }
     }
 
@@ -470,13 +494,13 @@ mod tests {
 
     #[test]
     fn a_cloud_service_gets_its_address_key_name_and_own_default_warmth() {
-        let config = direct_config("anthropic", "ignored", " claude-opus-5-5 ").unwrap();
+        let config = direct_config("anthropic", "ignored", " claude-opus-5-5 ", "").unwrap();
         assert_eq!(config.base_url, "https://api.anthropic.com/v1");
         assert_eq!(config.api_key_env, "ANTHROPIC_API_KEY");
         assert_eq!(config.model, "claude-opus-5-5");
         assert_eq!(config.temperature, 1.0);
-        assert!(direct_config("nobody", "", "m").is_err());
-        let local = direct_config("", "http://127.0.0.1:11434/v1", "m").unwrap();
+        assert!(direct_config("nobody", "", "m", "").is_err());
+        let local = direct_config("", "http://127.0.0.1:11434/v1", "m", "").unwrap();
         assert!(local.api_key_env.is_empty());
     }
 
@@ -493,6 +517,23 @@ mod tests {
             DirectConfig::default().temperature
         );
         assert_eq!(config.brain.direct.base_url, "http://127.0.0.1:11434/v1");
+    }
+
+    #[test]
+    fn unsloth_keeps_its_token_name_only_on_this_computer() {
+        let here = "http://127.0.0.1:8888/v1";
+        let taken = |url, env| direct_config("", url, "m", env).unwrap().api_key_env;
+        assert_eq!(taken(here, "UNSLOTH_API_KEY"), "UNSLOTH_API_KEY");
+        assert_eq!(taken(here, "OPENAI_API_KEY"), "");
+        assert_eq!(taken("http://example.com/v1", "UNSLOTH_API_KEY"), "");
+        // Moving on to another server leaves the token behind.
+        let mut config = Config::default();
+        config.brain.direct.base_url = here.to_string();
+        config.brain.direct.api_key_env = "UNSLOTH_API_KEY".to_string();
+        config.brain.direct.temperature = 0.3;
+        apply(&mut config, &local("gemma4:e4b"), day()).unwrap();
+        assert_eq!(config.brain.direct.api_key_env, "");
+        assert_eq!(config.brain.direct.temperature, 0.3);
     }
 
     #[test]

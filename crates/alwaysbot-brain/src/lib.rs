@@ -41,6 +41,7 @@ pub mod store;
 pub mod switching;
 mod symbiont;
 pub mod tidy;
+pub mod unsloth;
 pub mod update;
 pub mod watch;
 
@@ -610,7 +611,7 @@ fn build_direct_elsewhere(config: &BrainConfig) -> Option<Box<dyn Brain>> {
         DirectTarget::Agent(preset) => {
             let endpoint = config.agent.as_direct(&config.direct);
             let placed = Placed {
-                brain: Box::new(DirectBrain::new(&endpoint, timeout).named(preset.as_str())),
+                brain: Box::new(DirectBrain::new(&endpoint, timeout).agent(preset.as_str())),
                 reach: config.agent.reach(),
                 about,
                 abilities: String::new(),
@@ -1019,7 +1020,8 @@ mod tests {
             let answer = build(&config).answer(&request(), &tx).await.unwrap();
             assert_eq!(answer.origin.label(), "my server · direct");
             // The server gets the same request a model on this computer would.
-            let sent = &gpu.received_requests().await.unwrap()[0];
+            let sent = gpu.received_requests().await.unwrap();
+            let sent = sent.iter().find(|r| r.method.as_str() == "POST").unwrap();
             let body: serde_json::Value = sent.body_json().unwrap();
             assert_eq!(body["model"], "qwen3.8:27b");
             assert!(body["messages"][0]["content"]

@@ -221,9 +221,10 @@ welcome window comes up next to the pet:
    shows it right away. Where the desktop cannot show the pet, the window
    appears and the reason is there.
 2. **Who answers.** AlwaysBot looks for model servers on this computer only
-   (127.0.0.1): Ollama, LM Studio, llama.cpp's server or LocalAI, vLLM and
-   Jan, on their usual ports. It lists the chat models they have and picks
-   one, preferring Gemma 4. Coding agents whose program is installed are
+   (127.0.0.1): Ollama, LM Studio, llama.cpp's server or LocalAI, vLLM,
+   Jan and Unsloth, on their usual ports. It lists the chat models they have
+   and picks one, preferring Gemma 4. [Unsloth](brains.md#unsloth) asks for
+   an access token first. Coding agents whose program is installed are
    offered too, marked as not local, and never picked for you.
    - Ollama runs but has no model: it offers one download, picked by your
      computer's memory (`gemma4:e2b` under 12 GB, otherwise `gemma4:e4b`),

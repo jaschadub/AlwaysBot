@@ -1310,6 +1310,12 @@ impl Settings {
         if !(url.starts_with("http://") || url.starts_with("https://")) {
             return Err("the model address must start with http:// or https://".to_string());
         }
+        if url != config.brain.direct.base_url
+            && config.brain.direct.api_key_env == alwaysbot_brain::unsloth::KEY_VAR
+        {
+            // The token is Unsloth's alone.
+            next.brain.direct.api_key_env.clear();
+        }
         next.brain.direct.base_url = url.to_string();
         let model = self.direct_model.trim();
         if model.is_empty() {

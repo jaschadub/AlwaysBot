@@ -8,6 +8,7 @@ use alwaysbot_brain::ModelStatus;
 use alwaysbot_core::agent_access::{self, web_access, WebAccess};
 use alwaysbot_core::config::{BrainKind, CliAgentConfig, Config, DirectConfig, VoiceEngine};
 use alwaysbot_core::endpoints::{self, AgentPreset, DirectTarget, SERVER_AWAY};
+use alwaysbot_core::keys;
 use alwaysbot_core::notes::{self, Access};
 use alwaysbot_core::reach::Reach;
 use alwaysbot_core::symbiont_env;
@@ -574,15 +575,15 @@ async fn check_direct(report: &mut Report, direct: &DirectConfig) {
     }
     if !direct.api_key_env.is_empty() && !key_found(&direct.api_key_env) {
         report.problem(&format!(
-            "{} is not set (in the environment or the Symbiont project's .env)",
+            "{} is not set (in the environment, AlwaysBot's keys.env or the Symbiont project's .env)",
             direct.api_key_env
         ));
     }
 }
 
 fn key_found(name: &str) -> bool {
-    symbiont_env::lookup(name, name).is_some()
-        || std::env::var(name).is_ok_and(|key| !key.is_empty())
+    // The places `alwaysbot_brain` takes a key from.
+    keys::lookup(name).is_some() || symbiont_env::lookup(name, name).is_some()
 }
 
 /// The user's own server, and the model on this computer that stands in.

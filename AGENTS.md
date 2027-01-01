@@ -127,6 +127,10 @@ Check current model listings before changing the default; they move fast.
   (`Command::asks`), never by the model.
 - Nothing may promise to come back later unless a reminder or a job
   (`alwaysbot-core/src/jobs.rs`) does; every job that ends is told once.
+- Every chat request to an OpenAI-compatible server goes through
+  `OwnTools::turn_off` (`alwaysbot-brain/src/unsloth.rs`): Unsloth runs
+  Python and a terminal of its own unless the request sends both
+  `enable_tools: false` and `tool_choice: "none"`.
 - A request that Symbiont refused must never be retried on another brain.
 - User-facing text is plain and short. Error messages say what to do next.
 - Replies from brains use tags: `[mood]`, `[remember: fact]`, `[forget: words]`,

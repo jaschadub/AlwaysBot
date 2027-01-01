@@ -15,6 +15,7 @@ use alwaysbot_core::reach::Reach;
 use serde_json::{json, Value};
 
 use crate::direct::{api_key, authorize, client_for};
+use crate::unsloth::OwnTools;
 
 /// How long a check may take before the rules decide instead. A follow-up
 /// waits this long at worst. `gemma4:e4b` on four CPU cores, no GPU, took
@@ -31,6 +32,8 @@ pub struct Checker {
     url: String,
     model: String,
     api_key: Option<String>,
+    /// Keeps the tools an Unsloth server has of its own off.
+    own_tools: Arc<OwnTools>,
     /// Another model to ask when this one is not there, and whether it
     /// was needed: a model missing on the server is not asked again.
     fallback: Option<Box<Checker>>,
@@ -63,11 +66,14 @@ impl Checker {
     }
 
     fn at(base_url: &str, model: &str, key_name: &str) -> Self {
+        let client = client_for(base_url);
+        let api_key = api_key(key_name);
         Self {
-            client: client_for(base_url),
+            own_tools: Arc::new(OwnTools::new(client.clone(), base_url, api_key.as_deref())),
+            client,
             url: format!("{}/chat/completions", base_url.trim_end_matches('/')),
             model: model.to_string(),
-            api_key: api_key(key_name),
+            api_key,
             fallback: None,
             use_fallback: Arc::new(AtomicBool::new(false)),
         }
@@ -133,8 +139,14 @@ impl Checker {
         body
     }
 
-    async fn post(&self, body: &Value, timeout: Duration) -> Result<reqwest::Response, String> {
-        let mut http = self.client.post(&self.url).timeout(timeout).json(body);
+    async fn post(&self, mut body: Value, timeout: Duration) -> Result<reqwest::Response, String> {
+        let started = Instant::now();
+        tokio::time::timeout(timeout, self.own_tools.turn_off(&mut body))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+        let left = timeout.saturating_sub(started.elapsed());
+        let mut http = self.client.post(&self.url).timeout(left).json(&body);
         if let Some(key) = &self.api_key {
             http = authorize(http, &self.url, key);
         }
@@ -144,10 +156,10 @@ impl Checker {
     /// The model's word on `system` and `user`, or why there is none.
     async fn answer(&self, system: &str, user: &str, timeout: Duration) -> Result<String, String> {
         let started = Instant::now();
-        let mut response = self.post(&self.body(system, user, false), timeout).await?;
+        let mut response = self.post(self.body(system, user, false), timeout).await?;
         if response.status().is_client_error() {
             let left = timeout.saturating_sub(started.elapsed());
-            response = self.post(&self.body(system, user, true), left).await?;
+            response = self.post(self.body(system, user, true), left).await?;
         }
         let status = response.status();
         if !status.is_success() {

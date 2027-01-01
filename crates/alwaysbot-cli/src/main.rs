@@ -623,6 +623,9 @@ enum NotesAction {
 enum BrainAction {
     /// Show the main and fallback brain
     Show,
+    /// Look for model servers on this computer (Ollama, LM Studio, Unsloth
+    /// and others) and answer with one of their models
+    Find,
     /// Choose the main brain: symbiont, direct, claude-code, codex, cursor,
     /// opencode, or a personal agent: openclaw or hermes
     Set {
@@ -1749,6 +1752,16 @@ async fn brain(paths: &Paths, mut config: Config, action: BrainAction) -> Result
     let mut changed_model = None;
     match action {
         BrainAction::Show => {}
+        BrainAction::Find => {
+            let asks = std::io::stdin().is_terminal();
+            let todo = setup::find_local_model(&mut config, asks).await?;
+            if !todo.is_empty() {
+                // Nothing can answer yet, so the brain stays as it was.
+                todo.iter().for_each(|line| println!("{line}"));
+                return Ok(());
+            }
+            config.save(&paths.config())?;
+        }
         BrainAction::Set {
             kind,
             agent,

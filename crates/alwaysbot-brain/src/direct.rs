@@ -1,6 +1,7 @@
 //! A brain that calls an OpenAI-compatible chat completions endpoint and
 //! streams the answer. Works with Ollama, LM Studio, llama.cpp and cloud APIs.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use alwaysbot_core::config::DirectConfig;
@@ -12,6 +13,7 @@ use futures_util::StreamExt;
 use serde_json::{json, Value};
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::unsloth::OwnTools;
 use crate::{Brain, BrainError, BrainRequest};
 
 const NAME: &str = "direct";
@@ -39,6 +41,8 @@ pub struct DirectBrain {
     url: String,
     model: String,
     api_key: Option<String>,
+    /// Keeps the tools an Unsloth server has of its own off.
+    own_tools: Arc<OwnTools>,
     temperature: f32,
     timeout: Duration,
     /// Whether whatever answers may have tools of its own: unknown for an
@@ -54,12 +58,19 @@ const READY_SECONDS: u64 = 120;
 
 impl DirectBrain {
     pub fn new(config: &DirectConfig, timeout: Duration) -> Self {
+        let client = client_for(&config.base_url);
+        let api_key = api_key(&config.api_key_env);
         Self {
             name: NAME.to_string(),
-            client: client_for(&config.base_url),
+            own_tools: Arc::new(OwnTools::new(
+                client.clone(),
+                &config.base_url,
+                api_key.as_deref(),
+            )),
+            client,
             url: format!("{}/chat/completions", config.base_url.trim_end_matches('/')),
             model: config.model.clone(),
-            api_key: api_key(&config.api_key_env),
+            api_key,
             temperature: config.temperature,
             timeout,
             may_use_tools: true,
@@ -82,9 +93,10 @@ impl DirectBrain {
         self
     }
 
-    /// The same brain under another name, for errors and answer labels,
-    /// such as a personal agent's.
-    pub fn named(mut self, name: &str) -> Self {
+    /// A personal agent, by its name in errors and answer labels. Its tools
+    /// are its own business.
+    pub fn agent(mut self, name: &str) -> Self {
+        self.own_tools = Arc::new(OwnTools::left_alone(self.client.clone()));
         self.name = name.to_string();
         self
     }
@@ -132,13 +144,19 @@ impl DirectBrain {
         request: &BrainRequest,
         sink: &UnboundedSender<String>,
     ) -> Result<String, BrainError> {
-        let mut http = self.client.post(&self.url).json(&self.body(request));
+        let unreachable =
+            || BrainError::unavailable(&self.name, not_there(&self.url, cfg!(target_os = "macos")));
+        let mut body = self.body(request);
+        if self.own_tools.turn_off(&mut body).await.is_err() {
+            return Err(unreachable());
+        }
+        let mut http = self.client.post(&self.url).json(&body);
         if let Some(key) = &self.api_key {
             http = authorize(http, &self.url, key);
         }
         let response = http.send().await.map_err(|e| {
             if e.is_connect() {
-                BrainError::unavailable(&self.name, not_there(&self.url, cfg!(target_os = "macos")))
+                unreachable()
             } else {
                 BrainError::failed(&self.name, e)
             }
@@ -324,14 +342,16 @@ impl Brain for DirectBrain {
         let mut http = self
             .client
             .post(&self.url)
-            .timeout(Duration::from_secs(READY_SECONDS))
-            .json(&body);
+            .timeout(Duration::from_secs(READY_SECONDS));
         if let Some(key) = &self.api_key {
             http = authorize(http, &self.url, key);
         }
+        let own_tools = Arc::clone(&self.own_tools);
         Some(Box::pin(async move {
             // A server that is not there shows when the message is sent.
-            let _ = http.send().await;
+            if own_tools.turn_off(&mut body).await.is_ok() {
+                let _ = http.json(&body).send().await;
+            }
         }))
     }
 
@@ -579,6 +599,25 @@ mod tests {
         assert!(not_there(mine, true).contains("Local Network"));
         assert!(!not_there(mine, false).contains("Local Network"));
         assert!(!not_there("http://127.0.0.1:11434/v1", true).contains("Local Network"));
+    }
+
+    #[tokio::test]
+    async fn unsloth_answers_without_its_own_tools() {
+        let server = crate::unsloth::tests::stand_in("t", json!([])).await;
+        let off = json!({"enable_tools": false, "tool_choice": "none"});
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .and(body_partial_json(off))
+            .respond_with(ResponseTemplate::new(200).set_body_string(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\ndata: [DONE]\n\n",
+            ))
+            .expect(2)
+            .mount(&server)
+            .await;
+        let brain = brain(format!("{}/v1", server.uri()));
+        brain.get_ready(&request()).unwrap().await;
+        let (tx, _rx) = unbounded_channel();
+        assert_eq!(brain.reply(&request(), &tx).await.unwrap(), "Hi");
     }
 
     #[tokio::test]

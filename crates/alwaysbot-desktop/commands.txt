@@ -70,6 +70,7 @@ setup_scan
 setup_download
 setup_hello
 check_service_key
+connect_unsloth
 setup_start_ollama
 symbiont_set_up
 open_known_page

@@ -28,12 +28,14 @@ a local model ([Running fully local](local.md)).
 
 This is what a new install uses. The [first start](install.md#first-start)
 finds the models already on your computer (Ollama, LM Studio, llama.cpp,
-vLLM, Jan) and picks one. By hand:
+vLLM, Jan, [Unsloth](#unsloth)) and picks one. By hand:
 
 ```sh
 ollama pull gemma4:e4b
 alwaysbot init --name Pixel --brain direct
 ```
+
+Later, `alwaysbot brain find` looks again and lets you pick.
 
 Any OpenAI-compatible server on your computer works: set `base_url` and
 `model` under `[brain.direct]`.
@@ -51,6 +53,32 @@ Ollama unloads a model after five idle minutes, so the first answer after a
 break is slow. To keep it loaded, run `sudo systemctl edit ollama`, add
 `Environment="OLLAMA_KEEP_ALIVE=-1"` under `[Service]`, then `sudo
 systemctl restart ollama`.
+
+### Unsloth
+
+[Unsloth](https://unsloth.ai/docs/basics/api) runs models on your computer
+and wants an access token from every program that uses them:
+
+1. Load a model in Unsloth. AlwaysBot offers only loaded models.
+2. In Unsloth, open **Settings**, **API & Deploy**, **Access tokens** and
+   press **Create token**.
+3. In AlwaysBot, open **Pick a model or service…** under Brain in the
+   settings (or the welcome window on a first start), paste the token and
+   press **Connect**. In a terminal, `alwaysbot brain find` asks for it.
+
+The token is kept in `keys.env` in AlwaysBot's folder, readable only by
+you; `UNSLOTH_API_KEY` in the environment wins over it. AlwaysBot looks on
+port 8888, and on 8000 for Unsloth's Docker image. For another port, set
+`base_url`, `model` and `api_key_env = "UNSLOTH_API_KEY"` under
+`[brain.direct]`.
+
+Unsloth can run Python, a terminal and web searches of its own, which
+AlwaysBot's [permissions](permissions.md) do not cover. AlwaysBot turns
+them off in every request it sends. Symbiont sends its own requests, so if
+you point Symbiont at Unsloth, start Unsloth with `--disable-tools`.
+
+Unsloth on another computer works as [your own server](#your-own-server):
+`alwaysbot server use gpu-box:8888 --key-env UNSLOTH_API_KEY`.
 
 ## A cloud API
 

@@ -3,8 +3,11 @@
 
 use std::io::Write;
 
-use alwaysbot_brain::discover::{self, FoundServer, NextStep, Pick};
-use alwaysbot_core::config::{BrainKind, Config};
+use alwaysbot_brain::discover::{self, FoundServer, NextStep, Pick, Waiting};
+use alwaysbot_brain::unsloth;
+use alwaysbot_core::config::{BrainKind, Config, DirectConfig};
+use alwaysbot_core::keys::CloudProvider;
+use alwaysbot_core::paths::Paths;
 use anyhow::Result;
 
 /// Looks for local model servers and points the `direct` brain at a model.
@@ -12,7 +15,10 @@ use anyhow::Result;
 /// takes the best one. Returns lines telling the user what is left to do.
 pub async fn choose_local_model(config: &mut Config, interactive: bool) -> Result<Vec<String>> {
     println!("Looking for models on this computer…");
-    let found = discover::scan().await;
+    let mut found = discover::scan().await;
+    if interactive && connect_unsloth(&found).await? {
+        found = discover::scan().await;
+    }
     let step = discover::next_step(
         &found,
         &config.brain.direct.model,
@@ -40,8 +46,54 @@ pub async fn choose_local_model(config: &mut Config, interactive: bool) -> Resul
     };
     println!("Using {} from {}.", pick.model, server_name(&found, &pick));
     config.brain.direct.base_url = pick.base_url;
+    config.brain.direct.api_key_env = pick.key_env;
     config.brain.direct.model = pick.model;
     Ok(Vec::new())
+}
+
+/// Asks for an access token when an Unsloth here wants one. Returns whether
+/// one was saved.
+async fn connect_unsloth(found: &[FoundServer]) -> Result<bool> {
+    let Some(server) = found.iter().find(|s| s.waiting == Some(Waiting::Token)) else {
+        return Ok(false);
+    };
+    println!("Unsloth runs here and wants an access token. {UNSLOTH_TOKEN}.");
+    let paths = Paths::discover()?;
+    loop {
+        print!("Paste it here, or press Enter to go on without Unsloth: ");
+        std::io::stdout().flush()?;
+        let mut token = String::new();
+        std::io::stdin().read_line(&mut token)?;
+        if token.trim().is_empty() {
+            return Ok(false);
+        }
+        match unsloth::connect(&paths.home, &server.base_url, &token).await {
+            Ok(()) => return Ok(true),
+            Err(why) => println!("That did not work: {why}."),
+        }
+    }
+}
+
+/// Where an Unsloth access token is made.
+const UNSLOTH_TOKEN: &str =
+    "Make one in Unsloth under Settings, API & Deploy, Access tokens, Create token";
+
+/// [`choose_local_model`] for a bot that is already set up: its own server,
+/// personal agent or cloud service steps aside for the model found here.
+pub async fn find_local_model(config: &mut Config, interactive: bool) -> Result<Vec<String>> {
+    let was_cloud = CloudProvider::by_url(&config.brain.direct.base_url).is_some();
+    let todo = choose_local_model(config, interactive).await?;
+    config.brain.kind = BrainKind::Direct;
+    config.brain.server.on = false;
+    config.brain.agent.on = false;
+    config.brain.direct.reach = None;
+    if was_cloud {
+        config.brain.direct.temperature = DirectConfig::default().temperature;
+    }
+    if config.brain.fallback == Some(BrainKind::Direct) {
+        config.brain.fallback = None;
+    }
+    Ok(todo)
 }
 
 fn server_name<'a>(found: &'a [FoundServer], pick: &Pick) -> &'a str {
@@ -100,6 +152,7 @@ fn pick_numbered(
     Some(Pick {
         base_url: found[s].base_url.clone(),
         model: found[s].models[m].name.clone(),
+        key_env: found[s].key_env.clone(),
     })
 }
 
@@ -113,6 +166,21 @@ fn missing_lines(step: &NextStep) -> (Vec<String>, &'static str) {
                  `ollama pull {}`",
                 download.label, download.about, download.model
             )],
+            download.model,
+        ),
+        NextStep::Unsloth {
+            waiting, download, ..
+        } => (
+            vec![match waiting {
+                Waiting::Token => format!(
+                    "Unsloth runs but wants an access token. {UNSLOTH_TOKEN}, then run \
+                     `alwaysbot brain find` in a terminal, or put it in {}",
+                    unsloth::KEY_VAR
+                ),
+                Waiting::Model => "Unsloth runs but has no model loaded. Load one in Unsloth, \
+                                   then run `alwaysbot brain find`"
+                    .to_string(),
+            }],
             download.model,
         ),
         NextStep::StartOllama { download } => (
@@ -172,6 +240,8 @@ mod tests {
                     size: None,
                 })
                 .collect(),
+            key_env: String::new(),
+            waiting: None,
         };
         vec![
             server("Ollama", "http://a/v1", &["gemma4:e4b", "qwen3:8b"]),
@@ -211,6 +281,13 @@ mod tests {
             download: DOWNLOADS[0],
         });
         assert!(lines[0].contains(discover::OLLAMA_START));
+        let (lines, _) = missing_lines(&NextStep::Unsloth {
+            base_url: "http://u/v1".to_string(),
+            waiting: Waiting::Token,
+            download: DOWNLOADS[0],
+        });
+        assert!(lines[0].contains("API & Deploy"), "{}", lines[0]);
+        assert!(lines[0].contains("UNSLOTH_API_KEY"), "{}", lines[0]);
     }
 
     #[test]

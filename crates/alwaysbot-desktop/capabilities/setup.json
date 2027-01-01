@@ -19,6 +19,7 @@
     "allow-server-test",
     "allow-symbiont-set-up",
     "allow-check-service-key",
+    "allow-connect-unsloth",
     "allow-setup-start-ollama",
     "allow-open-known-page",
     "allow-setup-finish",

@@ -76,6 +76,19 @@
             <select id="model"></select>
           </div>
 
+          <div id="unsloth_row" hidden>
+            <p id="unsloth_text" class="hint"></p>
+            <div id="unsloth_token_row">
+              <label for="unsloth_token">Unsloth access token</label>
+              <div class="key-row">
+                <input id="unsloth_token" type="password" spellcheck="false" autocomplete="off" />
+                <button id="unsloth_connect" type="button" class="secondary">Connect</button>
+              </div>
+              <p class="hint">The token is kept in AlwaysBot's folder, readable only by you.</p>
+            </div>
+            <p id="unsloth_status" class="hint" role="status" aria-live="polite"></p>
+          </div>
+
           <div id="download_row" hidden>
             <label for="download">Download a model</label>
             <select id="download"></select>
