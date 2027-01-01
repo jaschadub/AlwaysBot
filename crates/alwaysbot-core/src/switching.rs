@@ -511,7 +511,9 @@ mod tests {
         assert!(said(&name(&paths, None)).contains("I'm Buddy"));
         assert!(!name(&paths, Some("Buddy")).changed);
         assert!(!name(&paths, Some("[Nova]")).changed);
-        assert!(!name(&paths, Some(&"n".repeat(40))).changed);
+        let long = name(&paths, Some(&"n".repeat(33)));
+        assert!(!long.changed && said(&long).contains("at most 32 characters"));
+        assert!(name(&paths, Some(&"n".repeat(32))).changed);
         let told = name(&paths, Some("  \"Nova  Two\" "));
         assert!(told.changed && !said(&told).contains("wakes"));
         let config = Config::load(&paths.config()).unwrap();

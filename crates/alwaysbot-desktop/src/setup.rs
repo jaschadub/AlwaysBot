@@ -352,6 +352,19 @@ mod tests {
     }
 
     #[test]
+    fn a_name_longer_than_the_limit_is_refused() {
+        let mut config = Config::default();
+        let mut choice = local("gemma4:e4b");
+        choice.name = "n".repeat(33);
+        let error = apply(&mut config, &choice, day()).unwrap_err();
+        assert!(error.contains("at most 32 characters"), "{error}");
+        assert_eq!(config, Config::default());
+        choice.name = "n".repeat(32);
+        apply(&mut config, &choice, day()).unwrap();
+        assert_eq!(config.bot.name, choice.name);
+    }
+
+    #[test]
     fn the_users_own_server_can_be_picked_and_left_again() {
         let mut config = Config::default();
         let choice = SetupChoice {
