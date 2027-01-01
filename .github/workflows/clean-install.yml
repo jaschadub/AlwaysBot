@@ -2,9 +2,10 @@ name: Clean install
 
 # Installs the newest release the way the README tells people to, from
 # alwaysbot.org, on systems that have never seen AlwaysBot: does the
-# script finish, do both programs find their libraries, does the app stay
-# up, does the package source work, and does it uninstall? Nothing is
-# built here; this checks what people get, not this commit.
+# script finish, do both programs find their libraries, is the icon where
+# people start programs, does the app stay up, does the package source
+# work, and does it uninstall? Nothing is built here; this checks what
+# people get, not this commit.
 
 on:
   workflow_dispatch:
@@ -66,6 +67,15 @@ jobs:
             if ldd "$(command -v "$program")" | grep 'not found'; then exit 1; fi
           done
 
+      - name: AlwaysBot is in the app menu, with its icon
+        run: |
+          entry=$(grep -l '^Exec=alwaysbot-desktop$' /usr/share/applications/*.desktop)
+          cat "$entry"
+          icon=$(sed -n 's/^Icon=//p' "$entry")
+          for size in 32x32 128x128 256x256; do
+            test -s "/usr/share/icons/hicolor/$size/apps/$icon.png"
+          done
+
       - name: The app starts and stays up
         run: |
           cat > /tmp/start.sh <<'EOF'
@@ -120,6 +130,16 @@ jobs:
           $app = Get-ChildItem "$env:LOCALAPPDATA" -Recurse -Filter 'alwaysbot-desktop.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $app) { throw 'alwaysbot-desktop.exe was not installed' }
           Get-ChildItem $app.DirectoryName
+          # Silently, the installer makes both shortcuts itself; by hand, the
+          # desktop one is a box on its last page, ticked from the start.
+          $shell = New-Object -ComObject WScript.Shell
+          foreach ($folder in 'Programs', 'Desktop') {
+            $link = Join-Path ([Environment]::GetFolderPath($folder)) 'AlwaysBot.lnk'
+            if (-not (Test-Path $link)) { throw "no AlwaysBot icon in $folder" }
+            $target = $shell.CreateShortcut($link).TargetPath
+            if ($target -notlike '*\alwaysbot-desktop.exe') { throw "$link starts $target" }
+            Write-Host "$link starts $target"
+          }
           $running = Start-Process $app.FullName -PassThru
           Start-Sleep 20
           if ($running.HasExited) { throw "the app closed by itself with code $($running.ExitCode)" }
@@ -128,3 +148,7 @@ jobs:
           Start-Process "$($app.DirectoryName)\uninstall.exe" -ArgumentList '/S' -Wait
           Start-Sleep 5
           if (Test-Path $app.FullName) { throw 'the app is still there after uninstalling' }
+          foreach ($folder in 'Programs', 'Desktop') {
+            $link = Join-Path ([Environment]::GetFolderPath($folder)) 'AlwaysBot.lnk'
+            if (Test-Path $link) { throw "$link is still there after uninstalling" }
+          }

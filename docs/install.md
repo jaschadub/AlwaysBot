@@ -19,7 +19,8 @@ installed, the signature on `SHA256SUMS` (see
 [Checking a download](#checking-a-download)). A mismatch stops it before
 anything is installed.
 
-By default it installs only AlwaysBot. For a package it asks whether new
+By default it installs only AlwaysBot, with its icon in your app menu
+(in Applications on a Mac), whichever file it picked. For a package it asks whether new
 versions should [come with your system's updates](#updates-with-your-system)
 (the default is no). Then it lists the optional parts
 it found and the ones missing (gtk-layer-shell for
@@ -92,7 +93,7 @@ ready-built packages for 64-bit x86 Linux, so you do not need Rust:
 | `AlwaysBot_<version>_amd64.deb` | Debian, Ubuntu and their relatives. The desktop face and the `alwaysbot` command line program. |
 | `AlwaysBot-<version>-1.x86_64.rpm` | Fedora, openSUSE and their relatives. The same two programs. |
 | `alwaysbot-<version>-1-x86_64.pkg.tar.zst` | Arch Linux and its relatives (EndeavourOS, Manjaro). The same two programs, built on Arch. The version has no hyphen here (`0.4.0rc.4`). See [Arch Linux](#arch-linux). |
-| `AlwaysBot_<version>_amd64.AppImage` | Any distribution, without installing: the desktop face only, without the `alwaysbot` command line program (take the `.tar.gz` for that). Make it executable first (`chmod +x`). If it does not start on Ubuntu 22.04 or newer, install FUSE 2: `sudo apt install libfuse2t64` (`libfuse2` on 22.04). |
+| `AlwaysBot_<version>_amd64.AppImage` | Any distribution, without installing: the desktop face only, without the `alwaysbot` command line program (take the `.tar.gz` for that). Make it executable first (`chmod +x`). On its own it is not in the app menu; `bash install.sh --format appimage` installs it with its icon there (to remove it, delete `~/.local/bin/AlwaysBot.AppImage` and `~/.local/share/applications/alwaysbot.desktop`). If it does not start on Ubuntu 22.04 or newer, install FUSE 2: `sudo apt install libfuse2t64` (`libfuse2` on 22.04). |
 | `alwaysbot-<version>-linux-x86_64.tar.gz` | Both programs as plain files, for your own `PATH`. Needs the libraries listed under [Building the desktop face](#building-the-desktop-face) (the runtime ones, without `-dev`). Run `alwaysbot launcher on` once to put AlwaysBot in the app menu. |
 
 On Ubuntu:
@@ -435,7 +436,8 @@ The desktop face needs Rust 1.95 or newer and the WebKitGTK libraries above
 librsvg xdotool`). For [pet mode](pet-mode.md) on Wayland also install
 `libgtk-layer-shell0` (`gtk-layer-shell` on Arch).
 
-Only the packages put AlwaysBot in the app menu. For a build of your own,
+The packages and the [install script](#install-script) put AlwaysBot in
+the app menu. For a build of your own,
 copy both programs somewhere on your `PATH` and add the entry:
 
 ```sh
