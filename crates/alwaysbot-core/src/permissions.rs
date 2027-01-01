@@ -128,7 +128,7 @@ fn write(path: &Path, content: &str) -> Result<(), PermissionsError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(failed)?;
     }
-    fs::write(path, content).map_err(failed)
+    crate::private::replace(path, content).map_err(failed)
 }
 
 /// Writes the preset's policy and sets the approval flag of every tool to

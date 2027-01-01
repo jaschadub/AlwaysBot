@@ -14,7 +14,9 @@ use alwaysbot_core::Config;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WindowSizeConstraints};
 
-use super::{WindowSize, LABEL, TITLE};
+#[cfg(target_os = "linux")]
+use super::TITLE;
+use super::{WindowSize, LABEL};
 
 /// Small enough for any tile: a window that may not be as small as its
 /// tile is cut off or lies over its neighbors.

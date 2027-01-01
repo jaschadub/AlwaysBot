@@ -32,6 +32,8 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_SystemInformation",
     "Win32_System_DataExchange",
     "Win32_System_Memory",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
 ] }
 
 # The one crate that may use `unsafe`: it calls into the gtk-layer-shell C
