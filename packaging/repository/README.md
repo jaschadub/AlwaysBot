@@ -33,13 +33,17 @@ stays as it was.
 ## Setting it up, once
 
 The repositories are signed with a key of their own. Until it exists the
-site is published without them. On your own computer, signed in to `gh`:
+site is published without them. The key lives in a GitHub environment that
+only the `main` branch may use. Make it in the repository's settings, under
+**Environments**: **New environment**, the name `package-signing`, then under
+**Deployment branches and tags** pick **Selected branches and tags** and add
+`main`. Then, on your own computer, signed in to `gh`:
 
 ```sh
 packaging/repository/new-key.sh
 ```
 
-It stores the secret half as the Actions secret `PACKAGES_GPG_KEY` and
+It stores the secret half as the environment's secret `PACKAGES_GPG_KEY` and
 leaves a backup in your home folder; move that somewhere safe and offline.
 Then run the Documentation workflow on `main` (or publish a release), and
 check that <https://docs.alwaysbot.org/packages/alwaysbot.asc> answers.
