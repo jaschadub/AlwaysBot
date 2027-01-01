@@ -815,6 +815,12 @@ Check current model listings before changing the default; they move fast.
   `ui/character.js`). Loops play in bouts with rests, to keep idle CPU low.
   Headphones stay the sign for "microphone off". The store sends the file
   and pictures only it uses as `media_files` in `extras.json`.
+- Habits: a pack's optional `habits.toml` (`alwaysbot-core/src/habits.rs`):
+  `open_eyes`, and what it wears for big stunts. Roaming holds a stunt back
+  for `Repertoire::kit_seconds` (`Pet::kitting_up`, shown as standing) and
+  says so in `PetView.kitted` until the pet is on its feet again; the page
+  puts the things on and off (`wearKit` in `ui/character.js`). The store
+  sends the file and pictures only it uses as `habit_files` in `extras.json`.
 - Endless CSS animations keep a window drawing 60 times a second, so
   nothing at rest may have one: blinks, breaths, ear and tail twitches are
   single beats started by `live` in `ui/character.js`.

@@ -588,6 +588,23 @@ impl Act {
         matches!(self, Act::Shoot | Act::Reel | Act::Swing | Act::Splat)
     }
 
+    /// The start of a stunt that a character dresses for.
+    fn starts_a_stunt(self) -> bool {
+        matches!(
+            self,
+            Act::Shoot | Act::Roll | Act::Rig | Act::Inflate | Act::Strap
+        )
+    }
+
+    /// Through a stunt and whatever it ends in, until the pet is on its
+    /// feet again, it keeps on what it put on for it.
+    fn keeps_kit(self) -> bool {
+        self.on_the_rope()
+            || self.thrown()
+            || matches!(self, Act::Fall | Act::Parachute | Act::Land | Act::Tada)
+            || (self.big() && !matches!(self, Act::Hop | Act::Shower | Act::Blowdry))
+    }
+
     /// Something it does to the end, whatever else goes on.
     fn runs_to_its_end(self) -> bool {
         matches!(self, Act::Perform | Act::Dizzy | Act::Knock | Act::Phew)
@@ -789,6 +806,8 @@ pub struct PetView {
     /// the popcorn now and then and sits still in between, so the page
     /// does not draw all through a film.
     pub media_moves: bool,
+    /// Whether it wears its things for big stunts (see [`crate::habits`]).
+    pub kitted: bool,
     /// The pet's size, from its character pack.
     #[serde(skip)]
     pub size: Size,
@@ -899,6 +918,9 @@ pub struct Pet {
     /// While the bot sleeps, the pet's own naps and the times it is up
     /// between them (see [`Pet::pace_naps`]).
     doze: Doze,
+    /// How many steps it has spent putting on what it wears for big
+    /// stunts; 0 when it wears nothing.
+    kitted: u32,
     /// Whether the user is away from the keyboard and mouse (`None` when
     /// the desktop does not say) and whether anything plays, as last told
     /// (see [`Pet::set_desktop`]); kept to say what holds tricks back.
@@ -995,6 +1017,7 @@ impl Pet {
             shown_strain: Strain::Calm,
             quiet: false,
             doze: Doze::Awake,
+            kitted: 0,
             desk_idle: None,
             desk_playing: false,
             wanted: None,
@@ -1457,6 +1480,12 @@ impl Pet {
         }
     }
 
+    /// Putting on what it wears for big stunts, with one about to start.
+    fn kitting_up(&self) -> bool {
+        let steps = (self.repertoire.kit_seconds * f64::from(STEPS_PER_SECOND)).ceil() as u32;
+        self.act.starts_a_stunt() && self.kitted < steps
+    }
+
     pub fn view(&self) -> PetView {
         let rope = self.rope.filter(|_| self.act.on_the_rope());
         let hanging = matches!(self.act, Act::Reel | Act::Swing);
@@ -1484,13 +1513,16 @@ impl Pet {
             }))
             .or(self.big_stage());
         let media = self.enjoying();
+        // The stunt is not under way yet, so nothing of it shows.
+        let kitting = self.kitting_up();
         PetView {
             x: self.x.round() as i32,
             y: self.y.round() as i32,
-            act: self.act.name(),
+            act: if kitting { "stand" } else { self.act.name() },
             facing: if self.facing < 0.0 { "left" } else { "right" },
             hidden: self.hidden,
             mood: match self.act {
+                _ if kitting => Some("happy"),
                 _ if self.touch.is_some_and(|(name, _)| name == "purr") => Some("happy"),
                 _ if self.touch.is_some_and(|(name, _)| name == "boop") => Some("surprised"),
                 Act::Thrown | Act::Fall | Act::Run if self.parked.is_some() => Some("happy"),
@@ -1536,7 +1568,7 @@ impl Pet {
                 .flatten(),
             take: self.take,
             rope: rope
-                .filter(|_| self.act != Act::Splat)
+                .filter(|_| self.act != Act::Splat && !kitting)
                 .map(|rope| self.rope_view(rope))
                 .or(self.hook_view()),
             chute: self
@@ -1555,12 +1587,13 @@ impl Pet {
             } else {
                 None
             },
-            props: self.props(),
+            props: if kitting { Vec::new() } else { self.props() },
             visitor: self.visitor_view(),
             touch: self.touch.map(|(name, _)| name),
             parked: self.parked.map(Parked::name),
             media,
             media_moves: media.is_some_and(|look| look == media_looks::MUSIC || self.munching()),
+            kitted: self.kitted > 0 || self.kitting_up(),
             size: self.size,
             aloft: stage.is_some()
                 || matches!(self.act, Act::Fall | Act::Parachute)
@@ -1814,6 +1847,10 @@ impl Pet {
             self.chute = Some(chute);
             self.act = Act::Parachute;
         }
+        if self.kitting_up() {
+            self.kitted += 1;
+            return self.view();
+        }
         match self.act {
             Act::Fall => self.fall(&ledges, scene),
             Act::Climb => self.climb(&ledges, scene, mind),
@@ -1823,6 +1860,9 @@ impl Pet {
             act if act.on_the_rope() => self.rope_step(),
             act if act.big() || act == Act::Plant => self.big_step(&ledges, scene),
             _ => self.on_the_ground(&ledges, scene, mind),
+        }
+        if !self.act.keeps_kit() {
+            self.kitted = 0;
         }
         self.view()
     }
@@ -3838,6 +3878,7 @@ mod tests {
                 show_off: 1.0,
             },
             wake_seconds: 0.0,
+            kit_seconds: 0.0,
         }
     }
 
@@ -3847,6 +3888,7 @@ mod tests {
         use crate::moves::{Signature, Traits};
         Repertoire {
             restless: false,
+            kit_seconds: 0.0,
             moves: vec![Signature {
                 name: "hide-and-seek".into(),
                 seconds: 2.0,

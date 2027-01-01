@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::habits::{self, HabitsFile, HabitsSpec, HABITS};
 use crate::lines::{self, LinesFile, LINES};
 use crate::media_looks::{self, MediaFile, MediaSpec, MEDIA};
 use crate::moves::{self, MoveSpec, MovesFile, Repertoire, Traits, MOVES};
@@ -277,6 +278,8 @@ pub struct Pack {
     pub props: PropsFile,
     /// How it enjoys music and films, from `media.toml`.
     pub media: MediaFile,
+    /// Open eyes, and what it wears for big stunts, from `habits.toml`.
+    pub habits: HabitsFile,
     files: BTreeMap<String, Vec<u8>>,
 }
 
@@ -313,6 +316,8 @@ pub struct Spec {
     pub props: PropsSpec,
     /// What it does during music and films.
     pub media: MediaSpec,
+    /// Open eyes, and what it wears for big stunts.
+    pub habits: HabitsSpec,
     /// How much bigger than the sizes above the page draws the pet: 1 as
     /// the pack is, more or less for the user's pet size. Every size and
     /// place above stays in the pack's own units.
@@ -529,6 +534,56 @@ impl Pack {
                 Err(error) => problems.push(format!("{MEDIA}: {error}")),
             }
         }
+        let mut own_habits = HabitsFile::default();
+        if let Some(bytes) = files.get(HABITS) {
+            total += bytes.len() as u64;
+            match std::str::from_utf8(bytes)
+                .map_err(|_| "it is not UTF-8 text".to_string())
+                .and_then(|text| {
+                    toml::from_str::<HabitsFile>(text).map_err(|e| e.message().to_string())
+                }) {
+                Ok(parsed) => {
+                    let parts: Vec<&str> = manifest.parts.iter().map(|p| p.name.as_str()).collect();
+                    let taken: Vec<&str> = own_props
+                        .props
+                        .iter()
+                        .chain(&own_media.props)
+                        .map(|p| p.name.as_str())
+                        .collect();
+                    let fit = props::Fit {
+                        width: manifest.width,
+                        height: manifest.height,
+                        parts: &parts,
+                        moves: &[],
+                    };
+                    habits::check_file(&parsed, &fit, &taken, &mut problems);
+                    // Pictures shown elsewhere are counted there.
+                    let mut counted: BTreeSet<&str> = manifest
+                        .parts
+                        .iter()
+                        .filter_map(|p| p.image.as_deref())
+                        .chain(own_props.pictures())
+                        .chain(own_media.pictures())
+                        .collect();
+                    for image in parsed.pictures() {
+                        if !picture_name_ok(image) || !counted.insert(image) {
+                            continue;
+                        }
+                        match files.get(image) {
+                            None => {
+                                problems.push(format!("{HABITS}: the picture {image} is missing"))
+                            }
+                            Some(bytes) => {
+                                total += bytes.len() as u64;
+                                check_picture(image, bytes, &mut problems);
+                            }
+                        }
+                    }
+                    own_habits = parsed;
+                }
+                Err(error) => problems.push(format!("{HABITS}: {error}")),
+            }
+        }
         for part in &manifest.parts {
             let Some(image) = &part.image else { continue };
             match files.get(image) {
@@ -561,6 +616,7 @@ impl Pack {
                 sheet: own_sheet,
                 props: own_props,
                 media: own_media,
+                habits: own_habits,
                 files,
             })
         } else {
@@ -602,7 +658,7 @@ impl Pack {
             }
         }
         // The pack's own moves and state looks, if it has any.
-        for extra in [MOVES, STATES, LINES, SHEET, PROPS, MEDIA] {
+        for extra in [MOVES, STATES, LINES, SHEET, PROPS, MEDIA, HABITS] {
             if fs::symlink_metadata(folder.join(extra)).is_ok() {
                 match read_small(&folder.join(extra), extra) {
                     Ok(bytes) => {
@@ -621,8 +677,13 @@ impl Pack {
             .get(MEDIA)
             .and_then(|bytes| std::str::from_utf8(bytes).ok())
             .and_then(|text| toml::from_str::<MediaFile>(text).ok());
+        let habits = files
+            .get(HABITS)
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .and_then(|text| toml::from_str::<HabitsFile>(text).ok());
         let shown = props.iter().flat_map(|file| file.pictures());
-        for name in shown.chain(media.iter().flat_map(|file| file.pictures())) {
+        let shown = shown.chain(media.iter().flat_map(|file| file.pictures()));
+        for name in shown.chain(habits.iter().flat_map(|file| file.pictures())) {
             if !picture_name_ok(name) || files.contains_key(name) {
                 continue;
             }
@@ -690,6 +751,7 @@ impl Pack {
                 || name == SHEET
                 || name == PROPS
                 || name == MEDIA
+                || name == HABITS
                 || self.files.contains_key(&name)
                 || upper.starts_with("LICENSE")
                 || upper.starts_with("README")
@@ -827,6 +889,14 @@ impl Pack {
                     .collect();
                 self.media.spec(&parts)
             },
+            habits: self.habits.spec(|name| {
+                let bytes = self.files.get(name)?;
+                Some(format!(
+                    "data:{};base64,{}",
+                    media_type(name),
+                    base64(bytes)
+                ))
+            }),
             scale: 1.0,
         }
     }
@@ -846,6 +916,7 @@ impl Pack {
             .sleep_scene()
             .map_or(0.0, props::Scene::wake_seconds);
         repertoire.restless = self.media.restless;
+        repertoire.kit_seconds = self.habits.kit_seconds();
         repertoire
     }
 
@@ -876,6 +947,23 @@ impl Pack {
             .chain(self.props.pictures())
             .collect();
         self.media
+            .pictures()
+            .into_iter()
+            .filter(|name| !named.contains(name) && self.files.contains_key(*name))
+            .collect()
+    }
+
+    /// Pictures only its stunt wear uses, for the same reason.
+    pub fn habit_only_pictures(&self) -> Vec<&str> {
+        let named: BTreeSet<&str> = self
+            .manifest
+            .parts
+            .iter()
+            .filter_map(|p| p.image.as_deref())
+            .chain(self.props.pictures())
+            .chain(self.media.pictures())
+            .collect();
+        self.habits
             .pictures()
             .into_iter()
             .filter(|name| !named.contains(name) && self.files.contains_key(*name))

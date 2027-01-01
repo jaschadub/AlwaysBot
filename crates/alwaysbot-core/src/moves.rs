@@ -192,6 +192,9 @@ pub struct Repertoire {
     pub wake_seconds: f64,
     /// The type to wander off during a film (`media.toml`).
     pub restless: bool,
+    /// How long it takes to put on what it wears for big stunts
+    /// (`habits.toml`), in seconds; 0 for nothing. The stunt waits.
+    pub kit_seconds: f64,
 }
 
 /// One move, as roaming sees it: how long it takes and when it is done.
@@ -236,6 +239,7 @@ pub fn repertoire(moves: &[Move], traits: Option<Traits>) -> Repertoire {
         traits: traits.unwrap_or_default(),
         wake_seconds: 0.0,
         restless: false,
+        kit_seconds: 0.0,
     }
 }
 

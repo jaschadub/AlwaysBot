@@ -19,7 +19,9 @@ A folder, named in lowercase letters, digits and dashes, holding:
   where the face goes, and a list of parts;
 - optionally `moves.toml`, the character's own signature moves and traits
   (walking speed, how often it shows off);
-- optionally `media.toml`, what it does during music and films
+- optionally `media.toml`, what it does during music and films;
+- optionally `habits.toml`, eyes that stay open and what it puts on before
+  a big stunt, such as a helmet;
 - `states.toml`, how it looks while the bot listens, speaks and works
   (required for the character store and for built-in characters), and
   whether it floats instead of standing;

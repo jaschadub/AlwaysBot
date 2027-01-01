@@ -1515,9 +1515,9 @@ impl Pet {
                 let before = (self.x, self.y);
                 self.x += copter.velocity.0 * STEP;
                 self.y += (copter.velocity.1 + bob) * STEP;
-                if copter.velocity.0.abs() > 60.0 {
-                    self.facing = copter.velocity.0.signum();
-                }
+                // It leans the way it flies but does not turn round: with
+                // its face to the front, all a turn did was swap its sides,
+                // and with them whatever it holds in one hand, back and forth.
                 let room = copter.room;
                 match copter.crash {
                     Some(Crash::Top) => self.x = self.x.clamp(room.x, room.right()),
@@ -2386,6 +2386,8 @@ mod tests {
                     assert_eq!(pet.y, scene.floor(pet.size), "{case}");
                     // About the desktop: far across and high up.
                     let flight: Vec<_> = views.iter().filter(|v| v.act == "copter").collect();
+                    // It never turns round in flight.
+                    assert!(flight.windows(2).all(|w| w[0].facing == w[1].facing));
                     let seconds = flight.len() as u32 / STEPS_PER_SECOND;
                     assert!((6..=16).contains(&seconds), "{case}: {seconds} s");
                     let xs = flight.iter().map(|v| v.x);
@@ -2428,6 +2430,50 @@ mod tests {
             }
         }
         assert!(sides >= 20 && tops >= 20, "{sides} sides, {tops} tops");
+    }
+
+    #[test]
+    fn it_puts_its_helmet_on_before_a_big_stunt() {
+        for (trick, first) in [
+            ("copter", "strap"),
+            ("cannon", "roll"),
+            ("zipline", "rig"),
+            ("balloon", "inflate"),
+            ("swing", "shoot"),
+        ] {
+            let scene = if trick == "zipline" {
+                zip_scene()
+            } else {
+                screen(vec![])
+            };
+            let mut pet = landed(&scene, 400.0, 11, 1.0);
+            pet.set_repertoire(crate::moves::Repertoire {
+                kit_seconds: 1.0,
+                ..Default::default()
+            });
+            assert!(!pet.step(&scene, Mind::Free).kitted);
+            pet.perform(trick);
+            let views: Vec<_> = (0..90 * STEPS_PER_SECOND)
+                .map(|_| pet.step(&scene, Mind::Free))
+                .collect();
+            let starts = views.iter().position(|v| v.act == first).expect(trick);
+            let waits = starts.min(STEPS_PER_SECOND as usize);
+            assert_eq!(waits, STEPS_PER_SECOND as usize, "{trick}");
+            for view in &views[starts - waits..starts] {
+                assert!(view.kitted && view.act == "stand", "{trick}: {view:?}");
+                assert!(view.props.is_empty() && view.rope.is_none(), "{trick}");
+            }
+            // On until it has landed, then off again.
+            let down = views[starts..]
+                .iter()
+                .position(|v| matches!(v.act, "stand" | "walk" | "sit"))
+                .expect(trick);
+            assert!(
+                views[starts..starts + down].iter().all(|v| v.kitted),
+                "{trick}"
+            );
+            assert!(!views[starts + down].kitted, "{trick}");
+        }
     }
 
     #[test]

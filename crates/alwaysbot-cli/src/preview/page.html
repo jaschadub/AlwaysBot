@@ -75,7 +75,7 @@
           "run", "tada", "shoot", "reel", "swing", "splat", "thrown", "slide", "parachute",
           // The big stunts, without their props.
           "hop", "plant", "roll", "load", "fired", "rig", "zip", "inflate", "rise", "pop",
-          "strap", "copter", "bonk",
+          "kit", "strap", "copter", "bonk",
           "shower", "blowdry", "wave",
         ];
         const MOODS = ["neutral", "happy", "excited", "sad", "angry", "surprised", "confused", "sleepy", "asleep", "listening", "thinking"];
@@ -85,6 +85,12 @@
         // Then its scenes with props (props.toml).
         const SCENES = window.SPEC.props?.scenes ?? [];
         const EXTRAS = { asleep: "z Z", surprised: "!", confused: "?" };
+        // The acts a pack wears its stunt things in; "kit" is the moment
+        // before, while it puts them on.
+        const KITTED = new Set([
+          "kit", "shoot", "reel", "swing", "splat", "roll", "load", "fired", "rig", "zip",
+          "inflate", "rise", "pop", "strap", "copter", "bonk",
+        ]);
         const byId = (id) => document.getElementById(id);
         const pet = byId("pet");
         const face = byId("face");
@@ -128,7 +134,7 @@
           const sleeping = scene?.when === "sleep";
           const own = MOVES.includes(trick) || (scene && !sleeping);
           const shownAct = sleeping ? "sleep" : own ? "perform" : act;
-          const classes = [`act-${shownAct}`, byId("facing").value, `mood-${sleeping ? "asleep" : mood}`];
+          const classes = [`act-${shownAct === "kit" ? "stand" : shownAct}`, byId("facing").value, `mood-${sleeping ? "asleep" : mood}`];
           if (trick && !sleeping) classes.push(own ? "trick-move" : `trick-${trick}`);
           if (byId("box").checked) classes.push("outline");
           if (byId("muted").checked) classes.push("gear-phones");
@@ -144,6 +150,9 @@
           if (media) pet.classList.add(`enjoys-${media}`, "munching");
           window.AlwaysBotCharacter.enjoy(pet, spec, media, true, byId("facing").value === "left");
           byId("extra").textContent = EXTRAS[mood] ?? "";
+          // What it wears for big stunts (habits.toml).
+          const kitted = !trick && KITTED.has(act);
+          window.AlwaysBotCharacter.wearKit(pet, spec, kitted, byId("facing").value === "left");
           // The sleep scene: in, asleep for a while, out, and again.
           clearTimeout(sleepTimer);
           const left = byId("facing").value === "left";

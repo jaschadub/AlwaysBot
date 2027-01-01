@@ -1742,6 +1742,8 @@
       if (pet.className !== wantedPet) pet.className = wantedPet;
       if (spec) window.AlwaysBotCharacter.showState(pet, face, spec, state);
       if (spec) window.AlwaysBotCharacter.enjoy(pet, spec, media, view.media_moves, view.facing === "left");
+      // A helmet or the like for big stunts (habits.toml).
+      if (spec) window.AlwaysBotCharacter.wearKit(pet, spec, view.kitted, view.facing === "left");
       // A pack's sleep scene (props.toml): into its locker or tent as it
       // falls asleep, back out as it wakes. Roaming keeps it still while
       // it comes out.

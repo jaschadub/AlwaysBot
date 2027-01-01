@@ -288,7 +288,7 @@ body.pet-page {
 :is(#pet, #visitor) .prop:is(.on-move, .on-sleep, .on-media) {
   display: block;
 }
-:is(#pet, #visitor) .prop > .art {
+:is(#pet, #visitor) :is(.prop, .worn) > .art {
   position: absolute;
   inset: 0;
   background-position: center;
@@ -414,6 +414,38 @@ body.pet-page {
 :is(#pet, #visitor).glint :is(#face, #visitor-face).mood-sleepy .eye::after,
 :is(#pet, #visitor).glint :is(#face, #visitor-face).mood-happy .eye::after {
   display: none;
+}
+
+/* A pack whose eyes stay open (habits.toml): happy and drowsy show in the
+   mouth, and drowsy eyes are only a little lower. Asleep they close. */
+:is(#pet, #visitor).open-eyes :is(#face, #visitor-face):is(.mood-happy, .mood-sleepy) .eye {
+  height: 56px;
+  margin-top: 0;
+  border-radius: 20px;
+  mask: none;
+}
+:is(#pet, #visitor).open-eyes :is(#face, #visitor-face).mood-sleepy .eye {
+  height: 46px;
+  margin-top: 8px;
+}
+:is(#pet, #visitor).open-eyes.round-eyes :is(#face, #visitor-face):is(.mood-happy, .mood-sleepy) .eye {
+  border-radius: 50%;
+}
+:is(#pet, #visitor).open-eyes.glint :is(#face, #visitor-face):is(.mood-happy, .mood-sleepy) .eye::after {
+  display: block;
+}
+
+/* What a pack wears for big stunts (habits.toml, character.js placeKit),
+   and the parts it puts away meanwhile. */
+:is(#pet, #visitor) .worn {
+  position: absolute;
+  display: none;
+}
+#pet[data-kit] .worn {
+  display: block;
+}
+#pet[data-kit] .put-away {
+  visibility: hidden;
 }
 
 /* Pupils: a dark middle with the eye's color as a ring round it and a
