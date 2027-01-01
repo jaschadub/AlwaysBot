@@ -104,14 +104,20 @@ pub fn local_reply(text: &str, ctx: &EggContext) -> Option<String> {
                 "[excited] [trick: spin] Whoa. The desktop is still turning.",
             ])
             .to_string(),
-        "swing" | "do a swing" | "swing across" | "tarzan" | "rappel" | "grappling hook"
-        | "grapple" => ctx
+        "swing" | "do a swing" | "swing across" | "tarzan" | "rappel" => ctx
             .pick(&[
                 "[excited] [trick: swing] Hold on to something!",
-                "[excited] [trick: swing] Stand back. I've been practising this.",
+                "[excited] [trick: swing] Stand back. I've been practicing this.",
             ])
             .to_string(),
-"climb the stairs" | "stairs" | "plant a flag" | "plant your flag" | "climb to the top"
+"grappling hook" | "grapple" | "throw a grappling hook" | "throw your grappling hook"
+        | "use your grappling hook" | "climb a window" | "climb up a window" => ctx
+            .pick(&[
+                "[excited] [trick: grapple] Stand back. This one has points.",
+                "[excited] [trick: grapple] Who needs stairs?",
+            ])
+            .to_string(),
+        "climb the stairs" | "stairs" | "plant a flag" | "plant your flag" | "climb to the top"
         | "king of the hill" => ctx
             .pick(&[
                 "[happy] [trick: stairs] Step by step. This summit is mine.",
@@ -332,6 +338,8 @@ mod tests {
             ("binary shower", "shower"),
             ("Helicopter backpack!", "copter"),
             ("fly around", "copter"),
+            ("Grappling hook!", "grapple"),
+            ("climb a window", "grapple"),
             ("hey Pixel, invite a friend", "visit"),
         ] {
             for entropy in [0, 1] {

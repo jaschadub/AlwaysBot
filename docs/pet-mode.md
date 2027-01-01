@@ -165,6 +165,23 @@ It also knocks on the glass from the inside once in a while, appears and
 vanishes in a puff of smoke when it starts and quits, and sweats when the
 computer works hard (below).
 
+## Getting up to a window
+
+The pet climbs the side of any window whose bottom edge it can reach, which
+is nearly all of them where windows are tiled. Where they float, one may hang
+too high: then, now and then, it walks under a side of the window, throws a
+grappling hook up to the bottom edge, hauls itself up the line and climbs on
+to the top. From there it gets about as usual.
+
+This is part of walking and climbing: it also happens while you use the
+computer and with **Big stunts** off. A calmer pet does it less often. Ask
+for it with "grappling hook" or "climb a window"; with no window hanging out
+of reach, it swings across on a rope instead. If the window moves or closes
+on the way up, the pet drops.
+
+It needs to know where the windows are, as standing on them does: on
+Hyprland, Sway, X11 and a Mac.
+
 ## Touch commands
 
 | Gesture | What it does |

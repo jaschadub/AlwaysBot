@@ -843,6 +843,13 @@ Check current model listings before changing the default; they move fast.
   `IDLE_AFTER` (Wayland ext-idle-notify, X11 screen saver extension; never
   keys or pointer positions), and `FaceView.media_playing` says whether
   anything plays regardless of the pet's music and video settings.
+- The grappling hook (`alwaysbot-core/src/roam/hook.rs`): the way up to a
+  window whose bottom edge is over `REACH` pet heights above the pet. It is
+  getting about, not a big stunt: no free desktop needed, not under
+  `pet_stunts`, and resting on its own (`Pet::hook_rest`). It shares the
+  stunts' walk to the start (`Big::Hook`) and the rope swing's looks (acts
+  `shoot` and `reel`, `RopeView` with `grapple` set), so every pack can do
+  it, and ends in the ordinary climb up the window's side.
 - Sweating under load: `alwaysbot-core/src/strain.rs` turns totals from
   `/proc/stat` and `/proc/meminfo` into a `Strain` with a 30 s delay and a
   band either side (`LoadWatch`); `pet.rs` reads the two files every 5 s

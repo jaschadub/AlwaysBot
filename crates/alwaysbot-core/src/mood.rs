@@ -115,12 +115,14 @@ pub enum Trick {
     Copter,
     /// a shower of ones and zeros, then the hair dryer,
     Shower,
+    /// throwing a grappling hook at a window out of reach and climbing up,
+    Grapple,
     /// and a visit from another of the user's characters.
     Visit,
 }
 
 impl Trick {
-    pub const ALL: [Trick; 16] = [
+    pub const ALL: [Trick; 17] = [
         Trick::Spin,
         Trick::Wiggle,
         Trick::Wink,
@@ -136,6 +138,7 @@ impl Trick {
         Trick::Balloon,
         Trick::Copter,
         Trick::Shower,
+        Trick::Grapple,
         Trick::Visit,
     ];
 
@@ -165,6 +168,7 @@ impl Trick {
             Trick::Balloon => "balloon",
             Trick::Shower => "shower",
             Trick::Copter => "copter",
+            Trick::Grapple => "grapple",
             Trick::Visit => "visit",
         }
     }
