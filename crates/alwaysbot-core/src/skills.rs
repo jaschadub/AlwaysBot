@@ -301,7 +301,7 @@ pub fn site(given: &str) -> Result<String, String> {
 
 /// Folders in the home folder that hold keys, sign-ins or other programs'
 /// files; a skill gets a folder inside some of them, but never the whole.
-const TOO_MUCH: [&str; 11] = [
+const TOO_MUCH: &[&str] = &[
     "AppData",
     "AppData/Roaming",
     "AppData/Local",
@@ -313,9 +313,14 @@ const TOO_MUCH: [&str; 11] = [
     ".local/bin",
     ".cache",
     ".var",
+    ".var/app",
+    "snap",
+    "Library",
+    "Library/Application Support",
+    "Library/Containers",
 ];
 /// Folders no skill gets anything of.
-const NEVER: [&str; 15] = [
+const NEVER: &[&str] = &[
     "AppData/Roaming/Microsoft",
     "AppData/Local/Microsoft",
     "AppData/Local/Packages",
@@ -331,6 +336,44 @@ const NEVER: [&str; 15] = [
     ".config/systemd",
     ".config/autostart",
     ".mozilla",
+    ".thunderbird",
+    ".pki",
+    ".config/google-chrome",
+    ".config/chromium",
+    ".config/BraveSoftware",
+    ".config/microsoft-edge",
+    ".config/vivaldi",
+    ".var/app/org.mozilla.firefox",
+    ".var/app/com.google.Chrome",
+    ".var/app/org.chromium.Chromium",
+    "snap/firefox",
+    "snap/chromium",
+    // Where tools and coding agents keep their sign-ins.
+    ".config/gh",
+    ".config/gcloud",
+    ".config/op",
+    ".azure",
+    ".kube",
+    ".docker",
+    ".claude",
+    ".codex",
+    ".cursor",
+    ".local/share/opencode",
+    "AppData/Roaming/GitHub CLI",
+    "AppData/Roaming/gcloud",
+    "AppData/Local/BraveSoftware",
+    "AppData/Local/Chromium",
+    "Library/Keychains",
+    "Library/Cookies",
+    "Library/Safari",
+    "Library/Mail",
+    "Library/Messages",
+    "Library/LaunchAgents",
+    "Library/Application Support/Google",
+    "Library/Application Support/Chromium",
+    "Library/Application Support/BraveSoftware",
+    "Library/Application Support/Microsoft Edge",
+    "Library/Application Support/Firefox",
 ];
 
 /// Whether Windows takes `name` for a folder with another name: it drops
@@ -557,8 +600,9 @@ fn find_script(files: &Path, given: &str) -> Option<String> {
         .find_map(|ending| is_file(&format!("scripts/{given}.{ending}")))
 }
 
-/// Options that tell a program to go ahead without asking or previewing.
-const GO_AHEAD: [&str; 8] = [
+/// Options that tell a program to go ahead without asking or previewing, or
+/// to take something away.
+const GO_AHEAD: &[&str] = &[
     "yes",
     "assume-yes",
     "force",
@@ -567,17 +611,25 @@ const GO_AHEAD: [&str; 8] = [
     "execute",
     "commit",
     "no-dry-run",
+    "delete",
+    "remove",
+    "overwrite",
+    "replace",
+    "purge",
+    "prune",
 ];
 
 /// Whether `arg` is one of them, also cut short as many programs allow
-/// (`--ye`), with a value (`--yes=1`) or as `-y`.
+/// (`--ye`), with a value (`--yes=1`) or as `-y` or `-f`.
 fn goes_ahead(arg: &str) -> bool {
     if let Some(long) = arg.strip_prefix("--") {
         let name = long.split('=').next().unwrap_or_default().to_lowercase();
         return !name.is_empty() && GO_AHEAD.iter().any(|option| option.starts_with(&name));
     }
     arg.strip_prefix('-').is_some_and(|short| {
-        short.len() <= 4 && short.contains('y') && short.chars().all(|c| c.is_ascii_alphabetic())
+        short.len() <= 4
+            && short.contains(['y', 'f'])
+            && short.chars().all(|c| c.is_ascii_alphabetic())
     })
 }
 

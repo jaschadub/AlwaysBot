@@ -88,6 +88,10 @@ fn public_v6(ip: Ipv6Addr) -> bool {
     if s[0] == 0x64 && s[1] == 0xff9b && s[2..6] == [0, 0, 0, 0] {
         return public_v4(embedded(s[6], s[7]));
     }
+    // NAT64 inside one network, and addresses translated from IPv4.
+    if s[..3] == [0x64, 0xff9b, 1] || s[..6] == [0, 0, 0, 0, 0xffff, 0] {
+        return false;
+    }
     if s[0] == 0x2002 {
         return public_v4(embedded(s[1], s[2]));
     }
@@ -442,6 +446,8 @@ mod tests {
             "::127.0.0.1",
             "64:ff9b::a9fe:a9fe",
             "2002:7f00:1::",
+            "64:ff9b:1::a00:1",
+            "::ffff:0:127.0.0.1",
         ] {
             assert!(!is_public(ip(private)), "{private}");
         }

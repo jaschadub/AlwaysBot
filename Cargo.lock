@@ -160,6 +160,7 @@ dependencies = [
 name = "alwaysbot-core"
 version = "0.4.0-rc.4"
 dependencies = [
+ "alwaysbot-layer",
  "chrono",
  "chrono-tz",
  "directories",
@@ -179,6 +180,7 @@ dependencies = [
  "toml 0.8.23",
  "toml_edit 0.22.27",
  "url",
+ "widestring",
  "zip",
 ]
 

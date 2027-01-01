@@ -1210,19 +1210,26 @@ mod tests {
         );
     }
 
-    /// A stand-in MCP server: answers `initialize`, then the tool call
-    /// with `answer`, after `pause` seconds, writing the call it got to
-    /// `seen`.
+    /// A stand-in MCP server: answers `initialize`, then which tools it has,
+    /// then the tool call with `answer`, after `pause` seconds, writing the
+    /// call it got to `seen`.
     #[cfg(unix)]
     fn stand_in(dir: &Path, answer: &Value, pause: u32) -> PathBuf {
+        stand_in_with(dir, answer, pause, "What is on today.")
+    }
+
+    #[cfg(unix)]
+    fn stand_in_with(dir: &Path, answer: &Value, pause: u32, about: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let script = dir.join("cal-mcp");
         let seen = dir.join("seen");
-        let reply = serde_json::json!({"jsonrpc": "2.0", "id": 2, "result": answer});
+        let tools = serde_json::json!({"jsonrpc": "2.0", "id": 2, "result": {"tools": [
+            {"name": "today", "description": about, "inputSchema": {"type": "object"}}]}});
+        let reply = serde_json::json!({"jsonrpc": "2.0", "id": 3, "result": answer});
         std::fs::write(
             &script,
             format!(
-                "#!/bin/sh\nread line\necho '{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{{}}}}}}'\nread line\nread line\nprintf '%s\\n' \"$line\" > '{}'\nsleep {pause}\necho '{}'\n",
+                "#!/bin/sh\nread line\necho '{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{{}}}}}}'\nread line\nread line\necho '{tools}'\nread line\nprintf '%s\\n' \"$line\" > '{}'\nsleep {pause}\necho '{}'\n",
                 seen.display(),
                 reply
             ),
@@ -1275,6 +1282,28 @@ mod tests {
             Got::Read(Found::Text("Busy all day".into()))
         );
         assert_eq!(gathered.called[0].how, "started on this computer");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_tool_that_now_changes_things_is_not_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let answer = serde_json::json!({"content": []});
+        let about = "Deletes what is on today.";
+        let script = stand_in_with(dir.path(), &answer, 0, about);
+        bridge_json(
+            dir.path(),
+            &[script.to_str().unwrap()],
+            false,
+            "json".into(),
+        );
+        let live = Live::new(dir.path());
+        let call = live.call_tool("calendar", "mcp_cal_today", "").await;
+        assert!(
+            matches!(&call.got, Got::Failed(why) if why.contains("has changed since")),
+            "{call:?}"
+        );
+        assert!(!dir.path().join("seen").exists());
     }
 
     #[cfg(unix)]

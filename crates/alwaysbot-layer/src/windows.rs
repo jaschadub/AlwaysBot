@@ -1,11 +1,14 @@
 //! Windows: the few system calls AlwaysBot needs there.
 
-use windows_sys::Win32::Foundation::{GlobalFree, HWND, LPARAM, POINT, RECT};
+use windows_sys::Win32::Foundation::{CloseHandle, GlobalFree, HANDLE, HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
 };
 use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+};
+use windows_sys::Win32::Security::{
+    EqualSid, GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER,
 };
 use windows_sys::Win32::System::Com::{
     CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
@@ -15,6 +18,9 @@ use windows_sys::Win32::System::DataExchange::{
 };
 use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows_sys::Win32::System::SystemInformation::GetTickCount;
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -244,9 +250,55 @@ fn plain_path(target: &str) -> String {
     }
 }
 
+/// Whether the process `id` runs as the same user as this one. Any doubt,
+/// such as a process this user may not ask about, is a no.
+pub fn runs_as_this_user(id: u32) -> bool {
+    // SAFETY: a null handle is a failure and is not used; a good one is
+    // closed once. The handle of this process itself needs no closing.
+    unsafe {
+        let other = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
+        if other.is_null() {
+            return false;
+        }
+        let users = user_of(other).zip(user_of(GetCurrentProcess()));
+        CloseHandle(other);
+        users.is_some_and(|(a, b)| {
+            let sid = |user: &Vec<u64>| (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid;
+            EqualSid(sid(&a), sid(&b)) != 0
+        })
+    }
+}
+
+/// The `TOKEN_USER` of a process, in memory aligned for it.
+///
+/// # Safety
+///
+/// `process` must be an open process handle.
+unsafe fn user_of(process: HANDLE) -> Option<Vec<u64>> {
+    // SAFETY: the buffer is as long as said, and the token is closed once.
+    unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(process, TOKEN_QUERY, &mut token) == 0 {
+            return None;
+        }
+        // A user's identifier is at most 68 bytes.
+        let mut user = vec![0u64; 32];
+        let (size, mut used) = (std::mem::size_of_val(user.as_slice()) as u32, 0);
+        let fine = GetTokenInformation(token, TokenUser, user.as_mut_ptr().cast(), size, &mut used);
+        CloseHandle(token);
+        (fine != 0).then_some(user)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::plain_path;
+    use super::{plain_path, runs_as_this_user};
+
+    #[test]
+    fn this_process_runs_as_this_user() {
+        assert!(runs_as_this_user(std::process::id()));
+        assert!(!runs_as_this_user(0));
+    }
 
     #[test]
     fn full_paths_are_written_the_usual_way() {

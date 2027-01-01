@@ -138,15 +138,23 @@ mod platform {
         UnixStream::connect(path).is_ok()
     }
 
+    /// A socket at `path` that only its owner can connect to.
+    fn bind(path: &Path) -> std::io::Result<UnixListener> {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::remove_file(path);
+        if let Some(folder) = path.parent() {
+            crate::private::create_folder(folder)?;
+        }
+        let listener = UnixListener::bind(path)?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        Ok(listener)
+    }
+
     pub fn serve(
         path: &Path,
         on_line: impl Fn(&str) + Send + Sync + 'static,
     ) -> std::io::Result<()> {
-        let _ = std::fs::remove_file(path);
-        if let Some(folder) = path.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
-        let listener = UnixListener::bind(path)?;
+        let listener = bind(path)?;
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 // A caller that sends nothing must not hold up the next one.
@@ -166,13 +174,7 @@ mod platform {
     }
 
     pub fn serve_calls(path: &Path, answer: Answer) -> std::io::Result<()> {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::remove_file(path);
-        if let Some(folder) = path.parent() {
-            crate::private::create_folder(folder)?;
-        }
-        let listener = UnixListener::bind(path)?;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        let listener = bind(path)?;
         std::thread::spawn(move || {
             let running = std::sync::Arc::new(());
             for stream in listener.incoming().flatten() {
@@ -196,7 +198,11 @@ mod platform {
 #[cfg(windows)]
 mod platform {
     use super::*;
-    use interprocess::local_socket::{prelude::*, GenericNamespaced, ListenerOptions, Stream};
+    use interprocess::local_socket::{
+        prelude::*, GenericNamespaced, Listener, ListenerOptions, Stream,
+    };
+    use interprocess::os::windows::local_socket::ListenerOptionsExt;
+    use interprocess::os::windows::security_descriptor::SecurityDescriptor;
     use std::sync::Arc;
 
     /// The pipe's name for `path`: the same folder always gives the same
@@ -209,9 +215,32 @@ mod platform {
         format!("alwaysbot-{short}")
     }
 
+    /// Connects to the pipe, if it is this user's: a pipe's name can be
+    /// taken by any account on the computer.
     fn connect(path: &Path) -> std::io::Result<Stream> {
         let name = pipe_name(path).to_ns_name::<GenericNamespaced>()?;
-        Stream::connect(name)
+        let stream = Stream::connect(name)?;
+        let ours = stream
+            .peer_creds()?
+            .pid()
+            .is_some_and(alwaysbot_layer::windows::runs_as_this_user);
+        if !ours {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "another user's program answers there",
+            ));
+        }
+        Ok(stream)
+    }
+
+    /// Makes the pipe, which only this user (and Windows itself) may open.
+    fn listen(path: &Path) -> std::io::Result<Listener> {
+        let name = pipe_name(path).to_ns_name::<GenericNamespaced>()?;
+        let only_ours = widestring::u16cstr!("D:P(A;;GA;;;OW)(A;;GA;;;SY)");
+        ListenerOptions::new()
+            .name(name)
+            .security_descriptor(SecurityDescriptor::deserialize(only_ours)?)
+            .create_sync()
     }
 
     pub fn send_line(path: &Path, line: &str) -> std::io::Result<()> {
@@ -228,8 +257,7 @@ mod platform {
         path: &Path,
         on_line: impl Fn(&str) + Send + Sync + 'static,
     ) -> std::io::Result<()> {
-        let name = pipe_name(path).to_ns_name::<GenericNamespaced>()?;
-        let listener = ListenerOptions::new().name(name).create_sync()?;
+        let listener = listen(path)?;
         let on_line = Arc::new(on_line);
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
@@ -250,8 +278,7 @@ mod platform {
     }
 
     pub fn serve_calls(path: &Path, answer: Answer) -> std::io::Result<()> {
-        let name = pipe_name(path).to_ns_name::<GenericNamespaced>()?;
-        let listener = ListenerOptions::new().name(name).create_sync()?;
+        let listener = listen(path)?;
         std::thread::spawn(move || {
             let running = Arc::new(());
             for stream in listener.incoming().flatten() {
@@ -332,8 +359,12 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("calls.sock");
         serve_calls(&path, |_, _| {}).unwrap();
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
+        let control = folder.path().join("desktop.sock");
+        serve(&control, |_| {}).unwrap();
+        for path in [path, control] {
+            let mode = std::fs::metadata(path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
     }
 
     #[cfg(windows)]
