@@ -2216,6 +2216,9 @@ mod tests {
         assert!(validate_name(" Pip").is_err());
         assert!(validate_name("Pip[1]").is_err());
         assert!(validate_name(&"x".repeat(33)).is_err());
+        // Characters count, not bytes.
+        assert!(validate_name(&"x".repeat(32)).is_ok());
+        assert!(validate_name(&"é".repeat(32)).is_ok());
         assert!(validate_name("Señor Bot 2").is_ok());
 
         let mut config = Config::default();

@@ -2092,6 +2092,8 @@ fn main() {
                             if let Some(window) = main_window(&handle) {
                                 let _ = window.set_title(&name);
                             }
+                            // An open settings window shows the new name too.
+                            let _ = handle.emit_to("settings", "config-changed", ());
                         }
                         Update::Quit => {
                             let app = handle.clone();

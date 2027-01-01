@@ -1930,6 +1930,19 @@ mod tests {
     }
 
     #[test]
+    fn a_name_longer_than_the_limit_is_refused() {
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        settings.name = "n".repeat(33);
+        let error = settings.apply(&mut config).unwrap_err();
+        assert!(error.contains("at most 32 characters"), "{error}");
+        assert_eq!(config, Config::default());
+        settings.name = "n".repeat(32);
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.bot.name, settings.name);
+    }
+
+    #[test]
     fn the_info_sheet_can_be_turned_off() {
         let mut config = Config::default();
         let mut settings = Settings::from_config(&config);

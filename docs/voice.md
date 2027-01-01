@@ -44,8 +44,8 @@ tooltip keeps saying so.
 
 The wake word is a recording of the name, so renaming the bot needs it
 taught again. Until then the old "hey <name>" keeps waking the bot. The
-Voice tab, `alwaysbot doctor` and a one-time bubble say which phrase is
-still saved and offer to teach the new one.
+Voice tab offers to teach the new one, and `alwaysbot doctor` and a one-time
+bubble also say which phrase is still saved.
 
 **By hand:**
 

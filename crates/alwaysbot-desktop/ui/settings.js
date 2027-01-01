@@ -220,10 +220,14 @@
 
   // One line per voice feature: whether it works, and what it does or
   // still needs. Text only; the details hold file paths.
+  let voiceStatus = [];
+
   function showVoiceStatus(lines) {
+    voiceStatus = lines ?? [];
+    const typed = typedWakePhrase();
     const list = byId("voice_status");
     list.replaceChildren();
-    for (const line of lines ?? []) {
+    for (const line of voiceStatus) {
       const item = document.createElement("li");
       item.classList.toggle("ready", line.ready);
       const mark = document.createElement("span");
@@ -234,7 +238,10 @@
       label.textContent = line.label;
       const detail = document.createElement("span");
       detail.className = "detail";
-      detail.textContent = line.detail;
+      // The wake word's line names the saved phrase; say the one typed.
+      detail.textContent = typed
+        ? line.detail.replaceAll(`"${voiceSetup.wake_phrase}"`, () => `"${typed}"`)
+        : line.detail;
       item.append(mark, label, detail);
       list.append(item);
     }
@@ -311,6 +318,25 @@
   // the work and says how far it got; this only shows it.
   let voiceSetup = null;
 
+  // The wake phrase a name typed in the Bot tab but not saved yet will
+  // have, or null when nothing changes: no new name, or a phrase of its own
+  // in the configuration.
+  function typedWakePhrase() {
+    if (!voiceSetup || !loaded) return null;
+    const name = byId("name").value.trim();
+    if (!name || name === loaded.name) return null;
+    if (voiceSetup.wake_phrase !== `hey ${loaded.name.toLowerCase()}`) return null;
+    const phrase = `hey ${name.toLowerCase()}`;
+    return phrase === voiceSetup.wake_phrase ? null : phrase;
+  }
+
+  // The Voice tab follows the name as it is typed.
+  function showTypedName() {
+    if (!voiceSetup || wake.running) return;
+    showVoiceStatus(voiceStatus);
+    showVoiceSetup(voiceSetup);
+  }
+
   function showVoiceSetup(setup) {
     voiceSetup = setup;
     if (!setup) return;
@@ -338,28 +364,34 @@
       (setup.system_voice ? ` Until then the bot speaks with ${setup.system_voice}.` : "");
     byId("teach_wake_row").hidden = false;
     // A wake word taught for an old name: offered as a new one to teach,
-    // since the saved one listens for the old name.
-    const renamed = Boolean(setup.wake_taught_as);
-    byId("try_wake").hidden = !setup.wake_saved || renamed;
-    byId("teach_wake").textContent = setup.wake_saved && !renamed
-      ? `Teach “${setup.wake_phrase}” again`
-      : `Teach it “${setup.wake_phrase}”`;
+    // since the saved one listens for the old name. Only the new name is
+    // shown. Teaching records the saved name, so a typed one is saved first.
+    const typed = typedWakePhrase();
+    const phrase = typed ?? setup.wake_phrase;
+    const renamed = Boolean(setup.wake_taught_as) && !typed;
+    byId("try_wake").hidden = !setup.wake_saved || renamed || Boolean(typed);
+    byId("teach_wake").disabled = Boolean(typed);
+    byId("teach_wake").textContent = setup.wake_saved && !renamed && !typed
+      ? `Teach “${phrase}” again`
+      : `Teach it “${phrase}”`;
     const hint = byId("teach_wake_hint");
     hint.classList.toggle("bad", renamed);
-    hint.textContent = renamed
-      ? `The saved wake word is “${setup.wake_taught_as}”, from before the bot was renamed. ` +
-        `Teach it “${setup.wake_phrase}” so it wakes to its new name.`
-      : setup.wake_saved
-        ? "A wake word is saved. Teach it again if it often misses you."
-        : `Say “${setup.wake_phrase}” five times, the way you normally would, and the bot ` +
-          "wakes to your voice without a button.";
+    hint.textContent = typed
+      ? `Save the new name first, then teach it “${phrase}”.`
+      : renamed
+        ? "The saved wake word is from before the bot was renamed. " +
+          `Teach it “${phrase}” so it wakes to its new name.`
+        : setup.wake_saved
+          ? "A wake word is saved. Teach it again if it often misses you."
+          : `Say “${phrase}” five times, the way you normally would, and the bot ` +
+            "wakes to your voice without a button.";
   }
 
   async function refreshVoice() {
     try {
       const page = await invoke("voice_page");
-      showVoiceStatus(page.voice_status);
       showVoiceSetup(page.voice_setup);
+      showVoiceStatus(page.voice_status);
     } catch (error) {
       byId("download_result").textContent = String(error);
     }
@@ -1076,9 +1108,9 @@
     const deviceNotice = byId("device_notice");
     deviceNotice.textContent = page.choices.device_notice ?? "";
     deviceNotice.hidden = !page.choices.device_notice;
-    showVoiceStatus(page.voice_status);
     symbiont = page.symbiont;
     showVoiceSetup(page.voice_setup);
+    showVoiceStatus(page.voice_status);
     for (const choice of personas) {
       const option = document.createElement("option");
       option.value = choice.name;
@@ -1533,6 +1565,7 @@
     previewLook();
   });
   byId("theme").addEventListener("change", previewLook);
+  byId("name").addEventListener("input", showTypedName);
   byId("units").addEventListener("change", showUnits);
   byId("clock").addEventListener("change", showClock);
   byId("location").addEventListener("input", showUnits);
@@ -1587,9 +1620,12 @@
     }
     showValues(values);
     loaded = page.settings;
-    // A new name is a new wake phrase: the Voice tab's teach button and
-    // its hint say the new one. Not while it is being taught.
-    if (!wake.running) showVoiceSetup(page.voice_setup);
+    // A new name is a new wake phrase: the Voice tab's list, its teach
+    // button and hint say the new one. Not while it is being taught.
+    if (!wake.running) {
+      showVoiceSetup(page.voice_setup);
+      showVoiceStatus(page.voice_status);
+    }
   }
 
   // The desktop turned light or dark: show the window's choice in the new
