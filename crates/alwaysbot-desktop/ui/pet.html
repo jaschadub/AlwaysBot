@@ -9,11 +9,17 @@
     <link rel="stylesheet" href="pet.css" />
   </head>
   <body class="pet-page">
-    <!-- The pet's line during its rope stunt. -->
+    <!-- The pet's line during its rope stunt, or the grappling hook's. -->
     <svg id="rope" hidden aria-hidden="true">
-      <line class="shade" />
-      <line class="cord" />
-      <circle class="hook" r="4" />
+      <g class="whirl">
+        <line class="shade" />
+        <line class="cord" />
+        <circle class="hook" r="4" />
+        <g class="grapple">
+          <path class="edge" d="M0,2V-13M0,-15C-9,-16 -12,-10 -11,-3M0,-15C9,-16 12,-10 11,-3M0,-15C3,-12 3,-8 2,-4" />
+          <path class="steel" d="M0,2V-13M0,-15C-9,-16 -12,-10 -11,-3M0,-15C9,-16 12,-10 11,-3M0,-15C3,-12 3,-8 2,-4" />
+        </g>
+      </g>
     </svg>
     <!-- The parachute, drawn for every character alike. -->
     <svg id="chute" hidden aria-hidden="true">

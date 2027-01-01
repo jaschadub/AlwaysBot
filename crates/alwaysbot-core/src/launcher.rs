@@ -2,7 +2,9 @@
 //! installed (a release tarball or a build of one's own): a desktop entry
 //! in `$XDG_DATA_HOME/applications` (by default `~/.local/share`) and its
 //! icon in the user's icon theme folder. The `.deb` and `.rpm` packages
-//! bring their own entry, so this is only for the rest.
+//! bring their own entry, so this is only for the rest. `install.sh` writes
+//! the same entry, mark included, for the AppImage, which has no command
+//! line program; keep the two in step.
 //!
 //! Like the autostart entry, the file carries a mark, so only an entry
 //! AlwaysBot wrote is replaced or removed.

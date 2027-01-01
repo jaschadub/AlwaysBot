@@ -165,6 +165,23 @@ It also knocks on the glass from the inside once in a while, appears and
 vanishes in a puff of smoke when it starts and quits, and sweats when the
 computer works hard (below).
 
+## Getting up to a window
+
+The pet climbs the side of any window whose bottom edge it can reach, which
+is nearly all of them where windows are tiled. Where they float, one may hang
+too high: then, now and then, it walks under a side of the window, throws a
+grappling hook up to the bottom edge, hauls itself up the line and climbs on
+to the top. From there it gets about as usual.
+
+This is part of walking and climbing: it also happens while you use the
+computer and with **Big stunts** off. A calmer pet does it less often. Ask
+for it with "grappling hook" or "climb a window"; with no window hanging out
+of reach, it swings across on a rope instead. If the window moves or closes
+on the way up, the pet drops.
+
+It needs to know where the windows are, as standing on them does: on
+Hyprland, Sway, X11 and a Mac.
+
 ## Touch commands
 
 | Gesture | What it does |
@@ -274,7 +291,8 @@ Plasma; not GNOME) and `gtk-layer-shell` (Arch: `gtk-layer-shell`); without
 them the simple window appears instead and says why. On GNOME the pet roams
 through XWayland: the welcome window and the face's chat offer **Restart as a pet**, which starts
 AlwaysBot again that way (or start `alwaysbot-desktop --x11` yourself); later
-starts keep doing that while pet mode is on. On Hyprland the pet is a
+starts keep doing that while pet mode is on. Hyprland and Sway tile a pet
+that runs with `--x11`, so there it lasts for that one start only. On Hyprland the pet is a
 layer surface named `alwaysbot-pet`, so `layerrule`s match it, not window
 rules. On X11 it needs a compositor. It finds windows to stand on under
 Hyprland, Sway and X11; elsewhere it keeps to the floor and the screen's
@@ -336,7 +354,8 @@ AlwaysBot never reports which characters you add.
 A character is a folder with a `character.toml` and one picture per moving
 part. AlwaysBot moves the parts and draws the face, so every mood and trick
 works. Optional files add its own looks while it listens, speaks and works
-(`states.toml`), its own way with music and films (`media.toml`), its own moves (`moves.toml`), what it says as it starts
+(`states.toml`), its own way with music and films (`media.toml`), a helmet it puts on
+before big stunts (`habits.toml`), its own moves (`moves.toml`), what it says as it starts
 one (`lines.toml`), the style of its Info Sheet (`sheet.toml`) and props
 it brings into short scenes (`props.toml`): a locker it climbs into to
 sleep, or something it plays with now and then while you are away. Packs

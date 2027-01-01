@@ -32,6 +32,10 @@
 #      Any mismatch stops the script, and nothing is installed.
 #   4. Installs the file. This is the one step that needs administrator
 #      rights (sudo) for a package; the script says so before it asks.
+#      AlwaysBot then has its icon where you start programs: the app menu
+#      on Linux, Applications on a Mac. The packages bring that entry
+#      themselves; for the AppImage and the tarball the script adds one
+#      for your user, under ~/.local/share.
 #      Then, for a package, it asks whether new versions should come with
 #      your system's updates. A yes adds AlwaysBot's package source and the
 #      key its packages are signed with; the default is no.
@@ -517,6 +521,63 @@ step "Installing AlwaysBot ${VERSION}"
 
 BIN_DIR="${HOME}/.local/bin"   # where user-only installs go (AppImage, tarball)
 ALWAYSBOT="alwaysbot"           # how to call the command line program afterwards
+IN_MENU=1                       # 0 when the app menu entry could not be added
+
+# Put the AppImage in the app menu, with its icon. The packages bring an
+# entry of their own, and `alwaysbot launcher on` writes one for the tarball,
+# but the AppImage has no command line program, so it is done here. The file
+# is the one `alwaysbot launcher` writes, with the same mark (the last line),
+# so a later `alwaysbot launcher on` or `off` takes it for its own. An entry
+# without that mark was made by hand and is left alone.
+add_appimage_to_menu() {
+    local program="$1" data="${XDG_DATA_HOME:-}" entry icon picture fresh
+    case "$data" in
+        /*) ;;
+        *) data="${HOME}/.local/share" ;;
+    esac
+    entry="${data}/applications/alwaysbot.desktop"
+    icon="${data}/icons/hicolor/128x128/apps/alwaysbot.png"
+    if [ "$DRY_RUN" = 1 ]; then
+        info "[dry run] would add AlwaysBot to the app menu: ${entry}"
+        info "[dry run] with its icon: ${icon}"
+        return 0
+    fi
+    if [ -e "$entry" ] && ! grep -qx 'X-AlwaysBot-Launcher=true' "$entry"; then
+        info "${entry} was made by hand, so it is left as it is."
+        return 0
+    fi
+    # These would need escaping in the entry; a home folder with one of them
+    # is rare enough to leave to its owner.
+    case "$program" in
+        *[\"\`\$\\%]* | *[[:cntrl:]]*)
+            warn "${program} has characters an app menu entry cannot hold; no entry was added."
+            return 1
+            ;;
+    esac
+    # The icon is inside the AppImage, which unpacks without FUSE.
+    picture="squashfs-root/usr/share/icons/hicolor/128x128/apps/alwaysbot-desktop.png"
+    (cd "$WORK" && "$program" --appimage-extract "${picture#squashfs-root/}") >/dev/null 2>&1 || true
+    fresh="${WORK}/alwaysbot.desktop"
+    printf '%s\n' \
+        '[Desktop Entry]' \
+        'Type=Application' \
+        'Name=AlwaysBot' \
+        'Comment=A local, always-on desktop AI buddy' \
+        "Exec=\"${program}\"" \
+        'Icon=alwaysbot' \
+        'Terminal=false' \
+        'Categories=Utility;' \
+        'StartupWMClass=alwaysbot-desktop' \
+        'X-AlwaysBot-Launcher=true' >"$fresh"
+    if [ ! -f "${WORK}/${picture}" ] ||
+        ! run mkdir -p "$(dirname "$icon")" "$(dirname "$entry")" ||
+        ! run install -m 644 "${WORK}/${picture}" "$icon" ||
+        ! run install -m 644 "$fresh" "$entry"; then
+        warn "could not add AlwaysBot to the app menu."
+        return 1
+    fi
+    ok "added AlwaysBot to the app menu"
+}
 
 case "$FORMAT" in
     deb)
@@ -556,7 +617,7 @@ case "$FORMAT" in
         run mkdir -p "$BIN_DIR"
         run install -m 755 "${WORK}/${FILE}" "${BIN_DIR}/AlwaysBot.AppImage"
         ALWAYSBOT=""
-        info "Start it with ${BIN_DIR}/AlwaysBot.AppImage"
+        add_appimage_to_menu "${BIN_DIR}/AlwaysBot.AppImage" || IN_MENU=0
         info "If it does not start, it needs FUSE 2 (on Ubuntu: sudo apt install libfuse2t64)."
         ;;
     tarball)
@@ -577,6 +638,9 @@ case "$FORMAT" in
             info "[dry run] would add AlwaysBot to the app menu (alwaysbot launcher on)"
         elif "$ALWAYSBOT" launcher on >/dev/null 2>&1; then
             ok "added AlwaysBot to the app menu"
+        else
+            IN_MENU=0
+            warn "could not add AlwaysBot to the app menu; \`alwaysbot launcher on\` says why."
         fi
         case ":${PATH}:" in
             *":${BIN_DIR}:"*) ;;
@@ -922,7 +986,14 @@ fi
 
 case "$FORMAT" in
     dmg) start="Open AlwaysBot from Applications." ;;
-    appimage) start="Start AlwaysBot with ${BIN_DIR}/AlwaysBot.AppImage" ;;
+    appimage)
+        start="Start AlwaysBot with ${BIN_DIR}/AlwaysBot.AppImage"
+        [ "$IN_MENU" = 1 ] && start="Open AlwaysBot from your app launcher, or run ${BIN_DIR}/AlwaysBot.AppImage"
+        ;;
+    tarball)
+        start="Run ${BIN_DIR}/alwaysbot-desktop."
+        [ "$IN_MENU" = 1 ] && start="Open AlwaysBot from your app launcher, or run ${BIN_DIR}/alwaysbot-desktop."
+        ;;
     *) start="Open AlwaysBot from your app launcher, or run alwaysbot-desktop." ;;
 esac
 printf '\n%sDone.%s %s\n' "$BOLD" "$RESET" "$start"

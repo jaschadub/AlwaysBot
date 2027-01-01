@@ -1035,7 +1035,8 @@
     sheet.width = 4 * cell;
     sheet.height = cell;
     const pen = sheet.getContext("2d");
-    pen.font = `800 ${size * ratio}px ui-monospace, "DejaVu Sans Mono", monospace`;
+    const mono = document.documentElement.style.getPropertyValue("--mono") || "monospace";
+    pen.font = `800 ${size * ratio}px ${mono}`;
     pen.textAlign = "center";
     pen.textBaseline = "middle";
     pen.lineJoin = "round";
@@ -1224,8 +1225,21 @@
     // An svg element has no `hidden` property; the attribute does it.
     rope.toggleAttribute("hidden", !line);
     if (!line) return;
-    const x = line.hand_x + (line.anchor_x - line.hand_x) * line.shot;
-    const y = line.hand_y + (line.anchor_y - line.hand_y) * line.shot;
+    // The grappling hook is whirled round the hand on a short line before
+    // the throw (pet.css, egg-whirl), then flies as the rope's hook does.
+    rope.classList.toggle("grappling", line.grapple);
+    rope.classList.toggle("whirling", line.whirl > 0);
+    const shot = line.whirl > 0 ? 0 : line.shot;
+    const x = line.hand_x + (line.anchor_x - line.hand_x) * shot;
+    const y = line.hand_y - line.whirl + (line.anchor_y - line.hand_y) * shot;
+    if (line.grapple) {
+      rope.querySelector(".whirl").style.transformOrigin = `${line.hand_x}px ${line.hand_y}px`;
+      const turn = (Math.atan2(x - line.hand_x, line.hand_y - y) * 180) / Math.PI;
+      const size = (petHeight / 104).toFixed(2);
+      rope
+        .querySelector(".grapple")
+        .setAttribute("transform", `translate(${x},${y}) rotate(${turn.toFixed(1)}) scale(${size})`);
+    }
     for (const part of rope.querySelectorAll("line")) {
       part.setAttribute("x1", line.hand_x);
       part.setAttribute("y1", line.hand_y);
@@ -1728,6 +1742,8 @@
       if (pet.className !== wantedPet) pet.className = wantedPet;
       if (spec) window.AlwaysBotCharacter.showState(pet, face, spec, state);
       if (spec) window.AlwaysBotCharacter.enjoy(pet, spec, media, view.media_moves, view.facing === "left");
+      // A helmet or the like for big stunts (habits.toml).
+      if (spec) window.AlwaysBotCharacter.wearKit(pet, spec, view.kitted, view.facing === "left");
       // A pack's sleep scene (props.toml): into its locker or tent as it
       // falls asleep, back out as it wakes. Roaming keeps it still while
       // it comes out.

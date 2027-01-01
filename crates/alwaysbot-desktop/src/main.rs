@@ -47,6 +47,7 @@ mod voicepreview;
 mod voicesetup;
 mod watches;
 
+use alwaysbot_core::autostart::Compositor;
 use alwaysbot_core::instance;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::Config;
@@ -1082,6 +1083,22 @@ fn character_chosen(app: &AppHandle) {
     });
 }
 
+/// Puts a window that is already open in front of the user, wherever it
+/// was: hidden, minimized, behind others or on another workspace.
+pub(crate) fn bring_forward(window: &WebviewWindow) -> tauri::Result<()> {
+    window.unminimize()?;
+    // On Wayland a program can neither raise its window nor learn that it is
+    // minimized or on another workspace, so asking for the focus may do
+    // nothing at all. Taken down and put up again, it opens where the user
+    // is, with everything typed in it kept.
+    #[cfg(target_os = "linux")]
+    if control::on_wayland() && window.is_visible()? && !window.is_focused()? {
+        window.hide()?;
+    }
+    window.show()?;
+    window.set_focus()
+}
+
 // Creating a WebView2 window from a synchronous command can deadlock
 // the Windows UI thread. Keep both window-opening commands async.
 #[tauri::command]
@@ -1091,8 +1108,7 @@ async fn open_settings(app: AppHandle) -> Result<(), String> {
 
 fn show_settings(app: &AppHandle) -> tauri::Result<()> {
     if let Some(window) = app.get_webview_window("settings") {
-        window.show()?;
-        return window.set_focus();
+        return bring_forward(&window);
     }
     let window =
         WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()));
@@ -1239,8 +1255,7 @@ async fn open_setup(app: AppHandle) -> Result<(), String> {
 
 fn show_setup(app: &AppHandle) -> tauri::Result<()> {
     if let Some(window) = app.get_webview_window("setup") {
-        window.show()?;
-        return window.set_focus();
+        return bring_forward(&window);
     }
     let window = WebviewWindowBuilder::new(app, "setup", WebviewUrl::App("setup.html".into()));
     // Keeps the floating face from covering the form. An owned window has no
@@ -1887,11 +1902,11 @@ fn main() {
         Ok(Invocation::Run { voice, x11 }) => {
             // Pet mode on a Wayland desktop without layer-shell (GNOME)
             // works through XWayland; a pet that roamed that way last time
-            // starts that way again.
+            // starts that way again, unless this desktop would tile it.
             let x11 = x11
-                || Paths::discover()
-                    .ok()
-                    .is_some_and(|paths| pet::remembered_on_xwayland(&paths.home));
+                || Paths::discover().ok().is_some_and(|paths| {
+                    pet::starts_on_xwayland(&paths.home, Compositor::of_session())
+                });
             if x11 && control::on_wayland() && control::xwayland_available() {
                 control::use_xwayland();
             }

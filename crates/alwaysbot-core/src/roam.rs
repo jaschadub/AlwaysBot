@@ -15,9 +15,11 @@ use crate::strain::Strain;
 use crate::touch::Side;
 
 mod big;
+mod hook;
 
 use big::{Balloon, Big, Cannon, Copter, Flag, Hop, Leftover, Shower, Since, Visit, Zip};
 pub use big::{Guest, PropView, VisitorView};
+use hook::Grapple;
 
 /// The space the pet takes up, in the screen's logical pixels. Each
 /// character pack has its own; the robot's is the default.
@@ -436,6 +438,11 @@ enum Act {
     Swing,
     /// and bumps into the far side, where it sticks for a moment.
     Splat,
+    /// The grappling hook, up to a window out of reach: it whirls the hook
+    /// and throws it,
+    Throw,
+    /// and hauls itself up the line (see [`hook`]).
+    Haul,
     /// Thrown: flying on from the user's hand.
     Thrown,
     /// Thrown into the side of the screen: stuck to it for a moment, looking
@@ -507,8 +514,8 @@ impl Act {
             Act::Perform => "perform",
             Act::Run => "run",
             Act::Tada => "tada",
-            Act::Shoot => "shoot",
-            Act::Reel => "reel",
+            Act::Shoot | Act::Throw => "shoot",
+            Act::Reel | Act::Haul => "reel",
             Act::Swing => "swing",
             Act::Splat | Act::Smack => "splat",
             Act::Thrown => "thrown",
@@ -546,12 +553,15 @@ impl Act {
             && !self.big()
     }
 
-    /// Part of one of the big stunts in [`big`], which moves the pet itself
-    /// and keeps it busy to its end.
+    /// Part of one of the big stunts in [`big`], or of the climb up the
+    /// grappling hook's line, which move the pet themselves and keep it busy
+    /// to their end.
     fn big(self) -> bool {
         matches!(
             self,
-            Act::Hop
+            Act::Throw
+                | Act::Haul
+                | Act::Hop
                 | Act::Roll
                 | Act::Load
                 | Act::Loaded
@@ -576,6 +586,23 @@ impl Act {
 
     fn on_the_rope(self) -> bool {
         matches!(self, Act::Shoot | Act::Reel | Act::Swing | Act::Splat)
+    }
+
+    /// The start of a stunt that a character dresses for.
+    fn starts_a_stunt(self) -> bool {
+        matches!(
+            self,
+            Act::Shoot | Act::Roll | Act::Rig | Act::Inflate | Act::Strap
+        )
+    }
+
+    /// Through a stunt and whatever it ends in, until the pet is on its
+    /// feet again, it keeps on what it put on for it.
+    fn keeps_kit(self) -> bool {
+        self.on_the_rope()
+            || self.thrown()
+            || matches!(self, Act::Fall | Act::Parachute | Act::Land | Act::Tada)
+            || (self.big() && !matches!(self, Act::Hop | Act::Shower | Act::Blowdry))
     }
 
     /// Something it does to the end, whatever else goes on.
@@ -615,6 +642,11 @@ pub struct RopeView {
     pub hand_y: i32,
     /// How much of the way up the line has flown, 0 to 1.
     pub shot: f32,
+    /// It is the grappling hook's line, up to a window.
+    pub grapple: bool,
+    /// The length of line the hook is whirled on before the throw; 0 once
+    /// it is thrown.
+    pub whirl: i32,
 }
 
 impl RopeView {
@@ -745,7 +777,7 @@ pub struct PetView {
     /// How many moves have started so far, so the page can tell the same
     /// move done twice in a row from one still going.
     pub take: u32,
-    /// The line during the rope stunt.
+    /// The line during the rope stunt, or of the grappling hook.
     pub rope: Option<RopeView>,
     /// The parachute, while the pet floats down under one.
     pub chute: Option<ChuteView>,
@@ -774,6 +806,8 @@ pub struct PetView {
     /// the popcorn now and then and sits still in between, so the page
     /// does not draw all through a film.
     pub media_moves: bool,
+    /// Whether it wears its things for big stunts (see [`crate::habits`]).
+    pub kitted: bool,
     /// The pet's size, from its character pack.
     #[serde(skip)]
     pub size: Size,
@@ -884,6 +918,9 @@ pub struct Pet {
     /// While the bot sleeps, the pet's own naps and the times it is up
     /// between them (see [`Pet::pace_naps`]).
     doze: Doze,
+    /// How many steps it has spent putting on what it wears for big
+    /// stunts; 0 when it wears nothing.
+    kitted: u32,
     /// Whether the user is away from the keyboard and mouse (`None` when
     /// the desktop does not say) and whether anything plays, as last told
     /// (see [`Pet::set_desktop`]); kept to say what holds tricks back.
@@ -896,8 +933,12 @@ pub struct Pet {
     /// The big stunt under way was asked for: it goes on while the user
     /// talks with the pet.
     asked: bool,
-    /// Walking to where a big stunt starts: there, and which.
+    /// Walking to where a big stunt or the grappling hook starts: there,
+    /// and which.
     approach: Option<(f64, Big)>,
+    grapple: Option<Grapple>,
+    /// Steps until it may throw the grappling hook by itself again.
+    hook_rest: u32,
     hop: Option<Hop>,
     /// The window tops still to hop up to, nearest first.
     stairs: Vec<Ledge>,
@@ -976,6 +1017,7 @@ impl Pet {
             shown_strain: Strain::Calm,
             quiet: false,
             doze: Doze::Awake,
+            kitted: 0,
             desk_idle: None,
             desk_playing: false,
             wanted: None,
@@ -983,6 +1025,8 @@ impl Pet {
             asked: false,
             asking: false,
             approach: None,
+            grapple: None,
+            hook_rest: 0,
             hop: None,
             stairs: Vec::new(),
             stairs_way: 1.0,
@@ -1436,6 +1480,12 @@ impl Pet {
         }
     }
 
+    /// Putting on what it wears for big stunts, with one about to start.
+    fn kitting_up(&self) -> bool {
+        let steps = (self.repertoire.kit_seconds * f64::from(STEPS_PER_SECOND)).ceil() as u32;
+        self.act.starts_a_stunt() && self.kitted < steps
+    }
+
     pub fn view(&self) -> PetView {
         let rope = self.rope.filter(|_| self.act.on_the_rope());
         let hanging = matches!(self.act, Act::Reel | Act::Swing);
@@ -1463,13 +1513,16 @@ impl Pet {
             }))
             .or(self.big_stage());
         let media = self.enjoying();
+        // The stunt is not under way yet, so nothing of it shows.
+        let kitting = self.kitting_up();
         PetView {
             x: self.x.round() as i32,
             y: self.y.round() as i32,
-            act: self.act.name(),
+            act: if kitting { "stand" } else { self.act.name() },
             facing: if self.facing < 0.0 { "left" } else { "right" },
             hidden: self.hidden,
             mood: match self.act {
+                _ if kitting => Some("happy"),
                 _ if self.touch.is_some_and(|(name, _)| name == "purr") => Some("happy"),
                 _ if self.touch.is_some_and(|(name, _)| name == "boop") => Some("surprised"),
                 Act::Thrown | Act::Fall | Act::Run if self.parked.is_some() => Some("happy"),
@@ -1480,7 +1533,9 @@ impl Pet {
                 Act::Phew => Some("happy"),
                 Act::Fall if self.dazed > 0 => Some("confused"),
                 Act::Fall => Some("surprised"),
-                Act::Held | Act::Reel | Act::Swing | Act::Thrown => Some("excited"),
+                Act::Held | Act::Reel | Act::Swing | Act::Thrown | Act::Throw | Act::Haul => {
+                    Some("excited")
+                }
                 Act::Perform | Act::Run | Act::Tada => Some("happy"),
                 Act::Splat | Act::Smack | Act::Slide => Some("confused"),
                 Act::Parachute => match self.chute {
@@ -1513,8 +1568,9 @@ impl Pet {
                 .flatten(),
             take: self.take,
             rope: rope
-                .filter(|_| self.act != Act::Splat)
-                .map(|rope| self.rope_view(rope)),
+                .filter(|_| self.act != Act::Splat && !kitting)
+                .map(|rope| self.rope_view(rope))
+                .or(self.hook_view()),
             chute: self
                 .chute
                 .filter(|_| self.act == Act::Parachute)
@@ -1531,12 +1587,13 @@ impl Pet {
             } else {
                 None
             },
-            props: self.props(),
+            props: if kitting { Vec::new() } else { self.props() },
             visitor: self.visitor_view(),
             touch: self.touch.map(|(name, _)| name),
             parked: self.parked.map(Parked::name),
             media,
             media_moves: media.is_some_and(|look| look == media_looks::MUSIC || self.munching()),
+            kitted: self.kitted > 0 || self.kitting_up(),
             size: self.size,
             aloft: stage.is_some()
                 || matches!(self.act, Act::Fall | Act::Parachute)
@@ -1569,6 +1626,8 @@ impl Pet {
             hand_x: hand_x.round() as i32,
             hand_y: hand_y.round() as i32,
             shot: shot.clamp(0.0, 1.0) as f32,
+            grapple: false,
+            whirl: 0,
         }
     }
 
@@ -1751,6 +1810,7 @@ impl Pet {
         self.groove_rest = self.groove_rest.saturating_sub(1);
         self.sway = self.sway.saturating_sub(1);
         self.since.tick();
+        self.hook_rest = self.hook_rest.saturating_sub(1);
         // Dazed from the time it hits the side until a moment after it is
         // down again.
         if self.act.grounded() {
@@ -1787,6 +1847,10 @@ impl Pet {
             self.chute = Some(chute);
             self.act = Act::Parachute;
         }
+        if self.kitting_up() {
+            self.kitted += 1;
+            return self.view();
+        }
         match self.act {
             Act::Fall => self.fall(&ledges, scene),
             Act::Climb => self.climb(&ledges, scene, mind),
@@ -1796,6 +1860,9 @@ impl Pet {
             act if act.on_the_rope() => self.rope_step(),
             act if act.big() || act == Act::Plant => self.big_step(&ledges, scene),
             _ => self.on_the_ground(&ledges, scene, mind),
+        }
+        if !self.act.keeps_kit() {
+            self.kitted = 0;
         }
         self.view()
     }
@@ -2103,7 +2170,10 @@ impl Pet {
             return;
         }
         if let Some(big) = self.wanted.take() {
-            if !self.start_big(big, ledge, ledges, scene, true) {
+            let started = self.start_big(big, ledge, ledges, scene, true)
+                // No window to throw the hook at: the top of the screen.
+                || (big == Big::Hook && self.extras.stunts && self.start_rope(scene));
+            if !started {
                 self.perform("bounce");
             }
             return;
@@ -2366,9 +2436,9 @@ impl Pet {
         ledges.iter().find_map(|top| {
             let id = top.window?;
             let rect = scene.windows.iter().find(|w| w.id == id)?.rect;
-            // Within reach: the window comes down to about where the feet are.
+            // Within reach: the window comes down to where its hands get.
             let reachable =
-                top.y < self.y - 10.0 && rect.bottom() >= self.y - self.size.height / 2.0;
+                top.y < self.y - 10.0 && rect.bottom() >= self.y - hook::REACH * self.size.height;
             let edge = if self.facing > 0.0 { top.from } else { top.to };
             let crossed = (before - edge) * (self.x - edge) <= 0.0 && before != edge;
             // Only a real side of the window, not a gap cut out by another.
@@ -2434,6 +2504,10 @@ impl Pet {
         if can_visit && self.between(0, 999) < visit && self.start_visit(scene, false) {
             return;
         }
+        // A window that hangs too high to climb: now and then the hook.
+        if calm && self.may_hook(scene) {
+            return;
+        }
         // Rarely, it knocks on the glass of the screen from the inside.
         let knock = lively.pick(KNOCK_ODDS);
         if calm && self.extras.surprises && !self.quiet && self.between(0, 999) < knock {
@@ -2485,8 +2559,18 @@ impl Pet {
         let stands = lively.pick([30, 30, 25, 23, 19]);
         let roll = self.between(0, 99);
         let (act, seconds) = if roll < walks {
-            // Mostly keep going the same way.
-            if self.chance(35) {
+            // Mostly keep going the same way, and not straight back off the
+            // end of a window top it has only just climbed.
+            let behind = self.footing.map_or(f64::MAX, |(ledge, _)| {
+                if ledge.window.is_none() {
+                    f64::MAX
+                } else if self.facing > 0.0 {
+                    self.x - ledge.from
+                } else {
+                    ledge.to - self.x
+                }
+            });
+            if self.chance(35) && behind > self.size.width {
                 self.facing = -self.facing;
             }
             let (low, high) = lively.pick([(1, 3), (2, 5), (2, 7), (3, 8), (4, 10)]);
@@ -3794,6 +3878,7 @@ mod tests {
                 show_off: 1.0,
             },
             wake_seconds: 0.0,
+            kit_seconds: 0.0,
         }
     }
 
@@ -3803,6 +3888,7 @@ mod tests {
         use crate::moves::{Signature, Traits};
         Repertoire {
             restless: false,
+            kit_seconds: 0.0,
             moves: vec![Signature {
                 name: "hide-and-seek".into(),
                 seconds: 2.0,

@@ -444,6 +444,7 @@ fill = "#336699"
                 featured: None,
                 more_files: Vec::new(),
                 media_files: Vec::new(),
+                habit_files: Vec::new(),
             }],
             skipped: Vec::new(),
         }

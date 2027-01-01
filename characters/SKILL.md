@@ -411,6 +411,39 @@ parts.arm-right = { turn = -55 }   # AlwaysBot's popcorn is on this side
 
 The robot (cardboard 3D glasses) and the cat (restless) are examples.
 
+### Habits: open eyes and a helmet for stunts (optional)
+
+`habits.toml` holds two small things. Versions of AlwaysBot from before it
+ignore the file.
+
+```toml
+# habits.toml
+open_eyes = true      # eyes stay open while happy or drowsy; it still
+                      # blinks, and closes them to sleep
+
+[stunts]              # worn for the helicopter backpack, cannon, zip line,
+seconds = 1.3         # balloon and rope; the stunt waits this long (0.3 to 3)
+hide = ["helmet-held"]   # parts out of sight meanwhile
+
+[[stunts.wear]]       # 1 to 4 things
+name = "helmet-on"
+image = "helmet-open.svg"
+part = "head"         # it sits on this part, over the face, and moves with it
+x = -2                # its place when worn, in that part's box
+y = -5
+width = 68
+height = 64
+
+[[stunts.poses]]      # putting it on, as in moves.toml; ends at rest
+at = 0
+parts.helmet-on = { move = [0, -46] }
+```
+
+- Use `open_eyes` when narrow eyes look shut on a small drawn face.
+- Leave the face clear: moods still show under a helmet.
+- Taking it off plays the poses backward, once it is on its feet again.
+- Look at it in the preview page: `?act=kit` and `?act=copter`.
+
 ## 7. Show what the bot is doing (required)
 
 Someone glancing at the pet must know, without reading anything, whether

@@ -288,7 +288,7 @@ body.pet-page {
 :is(#pet, #visitor) .prop:is(.on-move, .on-sleep, .on-media) {
   display: block;
 }
-:is(#pet, #visitor) .prop > .art {
+:is(#pet, #visitor) :is(.prop, .worn) > .art {
   position: absolute;
   inset: 0;
   background-position: center;
@@ -414,6 +414,38 @@ body.pet-page {
 :is(#pet, #visitor).glint :is(#face, #visitor-face).mood-sleepy .eye::after,
 :is(#pet, #visitor).glint :is(#face, #visitor-face).mood-happy .eye::after {
   display: none;
+}
+
+/* A pack whose eyes stay open (habits.toml): happy and drowsy show in the
+   mouth, and drowsy eyes are only a little lower. Asleep they close. */
+:is(#pet, #visitor).open-eyes :is(#face, #visitor-face):is(.mood-happy, .mood-sleepy) .eye {
+  height: 56px;
+  margin-top: 0;
+  border-radius: 20px;
+  mask: none;
+}
+:is(#pet, #visitor).open-eyes :is(#face, #visitor-face).mood-sleepy .eye {
+  height: 46px;
+  margin-top: 8px;
+}
+:is(#pet, #visitor).open-eyes.round-eyes :is(#face, #visitor-face):is(.mood-happy, .mood-sleepy) .eye {
+  border-radius: 50%;
+}
+:is(#pet, #visitor).open-eyes.glint :is(#face, #visitor-face):is(.mood-happy, .mood-sleepy) .eye::after {
+  display: block;
+}
+
+/* What a pack wears for big stunts (habits.toml, character.js placeKit),
+   and the parts it puts away meanwhile. */
+:is(#pet, #visitor) .worn {
+  position: absolute;
+  display: none;
+}
+#pet[data-kit] .worn {
+  display: block;
+}
+#pet[data-kit] .put-away {
+  visibility: hidden;
 }
 
 /* Pupils: a dark middle with the eye's color as a ring round it and a
@@ -1982,6 +2014,34 @@ body.pet-page {
   stroke: rgb(0 0 0 / 55%);
   stroke-width: 1.5;
 }
+/* The grappling hook, up to a window that hangs too high to climb. */
+#rope.grappling .hook,
+#rope:not(.grappling) .grapple {
+  display: none;
+}
+#rope .grapple path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#rope .grapple .edge {
+  stroke: rgb(0 0 0 / 60%);
+  stroke-width: 5.5;
+}
+#rope .grapple .steel {
+  stroke: #b9c0cc;
+  stroke-width: 3;
+}
+/* Three whole turns in the time roam/hook.rs whirls it (WHIRL_STEPS), so
+   it points up when it flies off. */
+#rope.whirling .whirl {
+  animation: egg-whirl 0.4s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  #rope.whirling .whirl {
+    animation: none;
+  }
+}
 
 @keyframes egg-ta-da {
   0% {
@@ -1992,6 +2052,11 @@ body.pet-page {
   }
   100% {
     transform: none;
+  }
+}
+@keyframes egg-whirl {
+  to {
+    transform: rotate(360deg);
   }
 }
 @keyframes egg-fling {

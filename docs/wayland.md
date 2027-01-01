@@ -139,7 +139,9 @@ Hyprland it is a layer surface with the namespace `alwaysbot-pet`, so
 through XWayland: press **Restart as a pet** in the welcome window, or the
 paw button under the face and then the same button in its chat (or start `alwaysbot-desktop --x11` yourself); once
 pet mode is on that way, later starts use XWayland by themselves until you
-switch to the simple window. See [Pet mode](pet-mode.md).
+switch to the simple window. Hyprland and Sway put such a pet in a tile like
+any other window, so there `--x11` counts for one start only. See
+[Pet mode](pet-mode.md).
 
 **GNOME: the tray and the chat.** Stock GNOME shows no tray icons, and some
 actions live only in the tray menu (Change who answers…, Quit). The pet switch

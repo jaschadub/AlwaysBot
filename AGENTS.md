@@ -815,6 +815,12 @@ Check current model listings before changing the default; they move fast.
   `ui/character.js`). Loops play in bouts with rests, to keep idle CPU low.
   Headphones stay the sign for "microphone off". The store sends the file
   and pictures only it uses as `media_files` in `extras.json`.
+- Habits: a pack's optional `habits.toml` (`alwaysbot-core/src/habits.rs`):
+  `open_eyes`, and what it wears for big stunts. Roaming holds a stunt back
+  for `Repertoire::kit_seconds` (`Pet::kitting_up`, shown as standing) and
+  says so in `PetView.kitted` until the pet is on its feet again; the page
+  puts the things on and off (`wearKit` in `ui/character.js`). The store
+  sends the file and pictures only it uses as `habit_files` in `extras.json`.
 - Endless CSS animations keep a window drawing 60 times a second, so
   nothing at rest may have one: blinks, breaths, ear and tail twitches are
   single beats started by `live` in `ui/character.js`.
@@ -843,6 +849,13 @@ Check current model listings before changing the default; they move fast.
   `IDLE_AFTER` (Wayland ext-idle-notify, X11 screen saver extension; never
   keys or pointer positions), and `FaceView.media_playing` says whether
   anything plays regardless of the pet's music and video settings.
+- The grappling hook (`alwaysbot-core/src/roam/hook.rs`): the way up to a
+  window whose bottom edge is over `REACH` pet heights above the pet. It is
+  getting about, not a big stunt: no free desktop needed, not under
+  `pet_stunts`, and resting on its own (`Pet::hook_rest`). It shares the
+  stunts' walk to the start (`Big::Hook`) and the rope swing's looks (acts
+  `shoot` and `reel`, `RopeView` with `grapple` set), so every pack can do
+  it, and ends in the ordinary climb up the window's side.
 - Sweating under load: `alwaysbot-core/src/strain.rs` turns totals from
   `/proc/stat` and `/proc/meminfo` into a `Strain` with a 30 s delay and a
   band either side (`LoadWatch`); `pet.rs` reads the two files every 5 s

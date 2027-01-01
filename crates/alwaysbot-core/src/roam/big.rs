@@ -87,6 +87,9 @@ pub(super) enum Big {
     Balloon,
     Copter,
     Shower,
+    /// The grappling hook up to a window (see [`super::hook`]): no stunt but
+    /// a way up, asked for and walked to like one.
+    Hook,
     Visit,
 }
 
@@ -140,6 +143,7 @@ impl Big {
             "balloon" => Big::Balloon,
             "shower" => Big::Shower,
             "copter" => Big::Copter,
+            "grapple" => Big::Hook,
             "visit" => Big::Visit,
             _ => return None,
         })
@@ -558,7 +562,14 @@ impl Pet {
     pub(super) fn end_big_stunts(&mut self) {
         let airborne = matches!(
             self.act,
-            Act::Hop | Act::Fired | Act::Zip | Act::Rise | Act::Pop | Act::Copter | Act::Bonk
+            Act::Hop
+                | Act::Fired
+                | Act::Zip
+                | Act::Rise
+                | Act::Pop
+                | Act::Copter
+                | Act::Bonk
+                | Act::Haul
         );
         let busy = self.act.big() || self.act == Act::Plant;
         self.clear_big();
@@ -578,6 +589,7 @@ impl Pet {
     fn clear_big(&mut self) {
         self.wanted = None;
         self.approach = None;
+        self.grapple = None;
         self.hop = None;
         self.stairs.clear();
         self.cannon = None;
@@ -651,6 +663,10 @@ impl Pet {
         if big == Big::Visit {
             return self.extras.visitors && self.start_visit(scene, asked);
         }
+        if big == Big::Hook {
+            self.asked = asked && self.plan_hook(ledge, ledges, scene);
+            return self.asked;
+        }
         if !self.extras.stunts {
             return false;
         }
@@ -662,7 +678,7 @@ impl Pet {
             Big::Balloon => self.start_balloon(scene),
             Big::Shower => self.plan_shower(ledge, scene),
             Big::Copter => self.start_copter(scene),
-            Big::Visit => false,
+            Big::Hook | Big::Visit => false,
         };
         if !started {
             self.asked = false;
@@ -689,7 +705,7 @@ impl Pet {
             self.act = Act::Attend;
             return;
         }
-        if !self.desk_free && !self.asked {
+        if !self.desk_free && !self.asked && big != Big::Hook {
             // The user is back: this one can wait for another time.
             self.approach = None;
             self.stairs.clear();
@@ -718,10 +734,13 @@ impl Pet {
             Big::Stairs => self.begin_hop(ledge, ledges),
             Big::Zip => self.begin_zip(ledge, ledges, scene),
             Big::Shower => self.begin_shower(ledge, scene) || self.step_off(ledge, scene),
+            Big::Hook => self.begin_hook(ledge, ledges, scene),
             _ => false,
         };
         if started {
-            self.since.started(Some(big));
+            if big != Big::Hook {
+                self.since.started(Some(big));
+            }
         } else {
             self.stairs.clear();
             self.asked = false;
@@ -1496,9 +1515,9 @@ impl Pet {
                 let before = (self.x, self.y);
                 self.x += copter.velocity.0 * STEP;
                 self.y += (copter.velocity.1 + bob) * STEP;
-                if copter.velocity.0.abs() > 60.0 {
-                    self.facing = copter.velocity.0.signum();
-                }
+                // It leans the way it flies but does not turn round: with
+                // its face to the front, all a turn did was swap its sides,
+                // and with them whatever it holds in one hand, back and forth.
                 let room = copter.room;
                 match copter.crash {
                     Some(Crash::Top) => self.x = self.x.clamp(room.x, room.right()),
@@ -1900,6 +1919,7 @@ impl Pet {
     /// One step of a big stunt under way.
     pub(super) fn big_step(&mut self, ledges: &[Ledge], scene: &Scene) {
         match self.act {
+            Act::Throw | Act::Haul => self.hook_step(ledges, scene),
             Act::Hop => self.hop_step(ledges, scene),
             Act::Plant => self.plant_step(),
             Act::Roll | Act::Load | Act::Loaded | Act::Fired => self.cannon_step(ledges, scene),
@@ -1913,6 +1933,7 @@ impl Pet {
 
     pub(super) fn big_tilt(&self) -> f32 {
         match self.act {
+            Act::Haul => self.hook_tilt(),
             Act::Zip => {
                 let Some(zip) = self.zip else { return 0.0 };
                 // Legs trailing behind as it picks up speed.
@@ -2103,6 +2124,16 @@ mod tests {
             }
         }
         views
+    }
+
+    /// What it does, but for the grappling hook, which looks like the rope
+    /// swing's start and is no stunt.
+    fn stunt_act(view: &PetView) -> &'static str {
+        if view.rope.is_some_and(|rope| rope.grapple) {
+            "climb"
+        } else {
+            view.act
+        }
     }
 
     fn acts(views: &[PetView]) -> Vec<&'static str> {
@@ -2355,6 +2386,8 @@ mod tests {
                     assert_eq!(pet.y, scene.floor(pet.size), "{case}");
                     // About the desktop: far across and high up.
                     let flight: Vec<_> = views.iter().filter(|v| v.act == "copter").collect();
+                    // It never turns round in flight.
+                    assert!(flight.windows(2).all(|w| w[0].facing == w[1].facing));
                     let seconds = flight.len() as u32 / STEPS_PER_SECOND;
                     assert!((6..=16).contains(&seconds), "{case}: {seconds} s");
                     let xs = flight.iter().map(|v| v.x);
@@ -2397,6 +2430,50 @@ mod tests {
             }
         }
         assert!(sides >= 20 && tops >= 20, "{sides} sides, {tops} tops");
+    }
+
+    #[test]
+    fn it_puts_its_helmet_on_before_a_big_stunt() {
+        for (trick, first) in [
+            ("copter", "strap"),
+            ("cannon", "roll"),
+            ("zipline", "rig"),
+            ("balloon", "inflate"),
+            ("swing", "shoot"),
+        ] {
+            let scene = if trick == "zipline" {
+                zip_scene()
+            } else {
+                screen(vec![])
+            };
+            let mut pet = landed(&scene, 400.0, 11, 1.0);
+            pet.set_repertoire(crate::moves::Repertoire {
+                kit_seconds: 1.0,
+                ..Default::default()
+            });
+            assert!(!pet.step(&scene, Mind::Free).kitted);
+            pet.perform(trick);
+            let views: Vec<_> = (0..90 * STEPS_PER_SECOND)
+                .map(|_| pet.step(&scene, Mind::Free))
+                .collect();
+            let starts = views.iter().position(|v| v.act == first).expect(trick);
+            let waits = starts.min(STEPS_PER_SECOND as usize);
+            assert_eq!(waits, STEPS_PER_SECOND as usize, "{trick}");
+            for view in &views[starts - waits..starts] {
+                assert!(view.kitted && view.act == "stand", "{trick}: {view:?}");
+                assert!(view.props.is_empty() && view.rope.is_none(), "{trick}");
+            }
+            // On until it has landed, then off again.
+            let down = views[starts..]
+                .iter()
+                .position(|v| matches!(v.act, "stand" | "walk" | "sit"))
+                .expect(trick);
+            assert!(
+                views[starts..starts + down].iter().all(|v| v.kitted),
+                "{trick}"
+            );
+            assert!(!views[starts + down].kitted, "{trick}");
+        }
     }
 
     #[test]
@@ -2669,7 +2746,7 @@ mod tests {
             for _ in 0..minutes * 60 * STEPS_PER_SECOND {
                 let view = pet.step(scene, mind);
                 let big = matches!(
-                    view.act,
+                    stunt_act(&view),
                     "hop" | "roll" | "rig" | "inflate" | "shower" | "shoot" | "wave"
                 );
                 if big && done.last() != Some(&view.act) {
@@ -2727,7 +2804,7 @@ mod tests {
         let mut starts: Vec<(u32, &'static str)> = Vec::new();
         let mut before = "";
         for step in 0..hours * 3600 * STEPS_PER_SECOND {
-            let act = pet.step(scene, Mind::Free).act;
+            let act = stunt_act(&pet.step(scene, Mind::Free));
             let first = matches!(
                 act,
                 "hop" | "roll" | "rig" | "inflate" | "strap" | "shower" | "shoot" | "wave"
@@ -2807,7 +2884,7 @@ mod tests {
                     let view = pet.step(&scene, Mind::Free);
                     assert!(
                         !matches!(
-                            view.act,
+                            stunt_act(&view),
                             "hop"
                                 | "roll"
                                 | "rig"

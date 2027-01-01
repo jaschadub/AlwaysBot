@@ -11,6 +11,14 @@
 
   const root = document.documentElement;
 
+  // The one fixed-width font list, --mono. On Linux it is only the
+  // desktop's own monospace font: where someone's fontconfig prefers a sans
+  // font, naming a font that is not installed gets that sans font, and the
+  // rest of the list is never tried. The name is there twice because the
+  // web view shrinks the text when it stands alone.
+  const mac = /Mac/.test(navigator.userAgent);
+  root.style.setProperty("--mono", `${mac ? '"SF Mono", Menlo' : "monospace"}, monospace`);
+
   const apply = (look) => {
     if (!look) return;
     root.dataset.theme = look.theme;

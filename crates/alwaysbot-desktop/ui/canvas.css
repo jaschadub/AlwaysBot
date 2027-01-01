@@ -460,7 +460,7 @@ button[aria-pressed="true"] {
   padding: 0.05em 0.35em;
   border-radius: 4px;
   background: var(--code-bg);
-  font-family: "JetBrains Mono", "Ubuntu Mono", "SF Mono", Menlo, monospace;
+  font-family: var(--mono, monospace);
   font-size: 0.88em;
 }
 .prose pre {
@@ -1238,6 +1238,12 @@ button[aria-pressed="true"] {
 .trend p {
   margin: 0;
 }
+/* One line for every point, so the plot stays put while the pointer reads it. */
+.trend .read {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .trend .read strong {
   font-size: 1.25em;
   font-variant-numeric: tabular-nums;
@@ -1626,7 +1632,7 @@ th[aria-sort="descending"] button::after {
   --rule: #e3ddd1;
   --well: #f1ece2;
   --round: 6px;
-  --letters: "JetBrains Mono", "Ubuntu Mono", "SF Mono", Menlo, monospace;
+  --letters: var(--mono, monospace);
 }
 :root[data-mode="dark"][data-style="terminal"],
 :root[data-mode="dark"] .sheet[data-style="terminal"]:not([data-mode="light"]),
@@ -1709,7 +1715,7 @@ th[aria-sort="descending"] button::after {
 }
 :root[data-font="mono"],
 .sheet[data-font="mono"] {
-  --letters: "JetBrains Mono", "Ubuntu Mono", "SF Mono", Menlo, monospace;
+  --letters: var(--mono, monospace);
 }
 :root[data-corners="square"],
 .sheet[data-corners="square"] {
