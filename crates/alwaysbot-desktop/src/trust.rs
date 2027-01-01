@@ -59,11 +59,8 @@ pub fn wanted(text: &str, bot_name: &str) -> Option<View> {
 /// Says why when it could not.
 pub fn open(app: &AppHandle, view: View) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(LABEL) {
-        let _ = window.unminimize();
-        window
-            .show()
+        crate::bring_forward(&window)
             .map_err(|e| format!("The activity window could not be shown: {e}"))?;
-        let _ = window.set_focus();
         let _ = app.emit_to(LABEL, "trust-view", view);
         return Ok(());
     }
