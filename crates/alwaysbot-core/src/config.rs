@@ -1236,6 +1236,12 @@ pub struct VoiceConfig {
     /// file while on.
     #[serde(skip_serializing_if = "is_on")]
     pub check_follow_up: bool,
+    /// A folder with a Laya model tuned to tell talk meant for the bot from
+    /// talk in the room, asked instead of `[brain.direct]`'s model. It runs
+    /// inside AlwaysBot, in builds with the `laya` feature. Empty for none,
+    /// and then left out of the file.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub overheard_model: String,
     /// Players never counted as music or video, matched against the
     /// program's name, such as "firefox".
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1313,6 +1319,7 @@ impl Default for VoiceConfig {
             stricter_wake_during_media: true,
             check_wake_word: true,
             check_follow_up: true,
+            overheard_model: String::new(),
             media_ignore: Vec::new(),
             pause_music_on_wake: true,
             now_playing: true,

@@ -12,6 +12,10 @@ repository.workspace = true
 name = "alwaysbot"
 path = "src/main.rs"
 
+[features]
+# The tuned Laya model for talk heard without the wake word.
+laya = ["alwaysbot-brain/laya"]
+
 [dependencies]
 serde_json.workspace = true
 alwaysbot-audio = { path = "../alwaysbot-audio" }

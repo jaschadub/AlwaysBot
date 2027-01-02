@@ -133,6 +133,42 @@ is dropped silently and the bot goes back to waiting for its name.
   something ("can you…", "what about…"). `alwaysbot doctor` says which
   model does the check, or that only the rules do.
 
+#### Trying the small built-in check (Laya)
+
+There is a second way to check, off by default and not in the released
+builds yet: a small model tuned for just this question, which runs inside
+AlwaysBot. It needs no Ollama and no graphics card. It is a version of
+[Laya](https://github.com/NandhaKishorM/laya) tuned on lines said to a
+desktop bot and lines said to other people.
+
+1. Build with it: `cargo run --release --locked -p alwaysbot-desktop
+   --features laya` (the same feature works for `-p alwaysbot`).
+2. Put the model's folder (`model.onnx`, `tokenizer.json` and
+   `question.json`, 360 MB together) somewhere and name it in
+   `config.toml`:
+   ```toml
+   [voice]
+   overheard_model = "~/models/overheard"
+   ```
+3. `alwaysbot doctor`, built the same way, says "checked by Laya".
+
+When its files are missing, the local model decides as before. It takes
+about 1.1 GB of memory once the bot has heard you.
+
+On four CPU cores without a GPU, lines right (each set has been split
+between lines for the bot and lines for someone else):
+
+| Lines | `gemma4:e4b` | Laya, tuned |
+|---|---|---|
+| 240 written for AlwaysBot | 215 | 211 |
+| 100 real voice commands and dialogue lines | 66 | 87 |
+| Time for one check | 2.3 s | 0.1 s |
+
+`gemma4:e4b` mostly missed new requests that had nothing to do with its last
+answer ("Call taxi"). Laya still misses some short follow-ups ("Who was king
+then?"). Measure your own lines with the `addressed_bench` example in
+`crates/alwaysbot-brain`.
+
 Sounds that speech recognition writes down instead of words ("*sigh*",
 "*mumbles*", "[BLANK_AUDIO]", "(laughs)") are taken out of what it heard,
 and a line of only sounds is dropped. It never reaches a brain.

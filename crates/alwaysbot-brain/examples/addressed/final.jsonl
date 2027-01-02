@@ -1,0 +1,120 @@
+{"reply": "The dryer has twelve minutes left.", "heard": "Tell me when it's finished.", "for_bot": true}
+{"reply": "The dryer has twelve minutes left.", "heard": "Give it ten more.", "for_bot": true}
+{"reply": "The dryer has twelve minutes left.", "heard": "Is the washer done too?", "for_bot": true}
+{"reply": "The dryer has twelve minutes left.", "heard": "Turn on the buzzer.", "for_bot": true}
+{"reply": "The dryer has twelve minutes left.", "heard": "Did you put my good shirt in there?", "for_bot": false}
+{"reply": "The dryer has twelve minutes left.", "heard": "I'll fold, you put away.", "for_bot": false}
+{"reply": "The dryer has twelve minutes left.", "heard": "Twelve minutes, then we go.", "for_bot": false}
+{"reply": "The dryer has twelve minutes left.", "heard": "Those are my socks.", "for_bot": false}
+{"reply": "I found three Thai places nearby. The closest is Lotus Garden.", "heard": "Is it open now?", "for_bot": true}
+{"reply": "I found three Thai places nearby. The closest is Lotus Garden.", "heard": "Which has the best rating?", "for_bot": true}
+{"reply": "I found three Thai places nearby. The closest is Lotus Garden.", "heard": "Call the closest one.", "for_bot": true}
+{"reply": "I found three Thai places nearby. The closest is Lotus Garden.", "heard": "Any with outdoor seating?", "for_bot": true}
+{"reply": "I found three Thai places nearby. The closest is Lotus Garden.", "heard": "What about Vietnamese?", "for_bot": true}
+{"reply": "I found three Thai places nearby. The closest is Lotus Garden.", "heard": "I had Thai on Monday.", "for_bot": false}
+{"reply": "I found three Thai places nearby. The closest is Lotus Garden.", "heard": "You pick, I picked last time.", "for_bot": false}
+{"reply": "I found three Thai places nearby. The closest is Lotus Garden.", "heard": "Is that the one where you got sick?", "for_bot": false}
+{"reply": "I found three Thai places nearby. The closest is Lotus Garden.", "heard": "Should we ask the neighbors along?", "for_bot": false}
+{"reply": "I found three Thai places nearby. The closest is Lotus Garden.", "heard": "I could eat.", "for_bot": false}
+{"reply": "Your heart rate averaged 61 yesterday.", "heard": "Is that good?", "for_bot": true}
+{"reply": "Your heart rate averaged 61 yesterday.", "heard": "How did I sleep?", "for_bot": true}
+{"reply": "Your heart rate averaged 61 yesterday.", "heard": "What was it last week?", "for_bot": true}
+{"reply": "Your heart rate averaged 61 yesterday.", "heard": "Put it on a chart.", "for_bot": true}
+{"reply": "Your heart rate averaged 61 yesterday.", "heard": "That's because you sit all day.", "for_bot": false}
+{"reply": "Your heart rate averaged 61 yesterday.", "heard": "My doctor wants me under seventy.", "for_bot": false}
+{"reply": "Your heart rate averaged 61 yesterday.", "heard": "You're a machine, man.", "for_bot": false}
+{"reply": "Your heart rate averaged 61 yesterday.", "heard": "I ran five miles this morning.", "for_bot": false}
+{"reply": "The meeting with Dana moved to Thursday at two.", "heard": "Who moved it?", "for_bot": true}
+{"reply": "The meeting with Dana moved to Thursday at two.", "heard": "Does that clash with anything?", "for_bot": true}
+{"reply": "The meeting with Dana moved to Thursday at two.", "heard": "Accept it.", "for_bot": true}
+{"reply": "The meeting with Dana moved to Thursday at two.", "heard": "Let Dana know I'll be there.", "for_bot": true}
+{"reply": "The meeting with Dana moved to Thursday at two.", "heard": "Set a reminder the day before.", "for_bot": true}
+{"reply": "The meeting with Dana moved to Thursday at two.", "heard": "Dana's always moving things.", "for_bot": false}
+{"reply": "The meeting with Dana moved to Thursday at two.", "heard": "I'll be out Thursday, so you'll have to run it.", "for_bot": false}
+{"reply": "The meeting with Dana moved to Thursday at two.", "heard": "Sorry, you broke up there.", "for_bot": false}
+{"reply": "The meeting with Dana moved to Thursday at two.", "heard": "Yep, two works for us too.", "for_bot": false}
+{"reply": "The meeting with Dana moved to Thursday at two.", "heard": "Did you get the invite?", "for_bot": false}
+{"reply": "The French Revolution began in 1789.", "heard": "What started it?", "for_bot": true}
+{"reply": "The French Revolution began in 1789.", "heard": "Who was king then?", "for_bot": true}
+{"reply": "The French Revolution began in 1789.", "heard": "How long did it last?", "for_bot": true}
+{"reply": "The French Revolution began in 1789.", "heard": "Keep going.", "for_bot": true}
+{"reply": "The French Revolution began in 1789.", "heard": "Explain that more simply.", "for_bot": true}
+{"reply": "The French Revolution began in 1789.", "heard": "I failed history twice.", "for_bot": false}
+{"reply": "The French Revolution began in 1789.", "heard": "Mom, what's a guillotine?", "for_bot": false}
+{"reply": "The French Revolution began in 1789.", "heard": "Is this for your test on Friday?", "for_bot": false}
+{"reply": "The French Revolution began in 1789.", "heard": "We did that in Mr. Hall's class.", "for_bot": false}
+{"reply": "The French Revolution began in 1789.", "heard": "Can you not do this at dinner?", "for_bot": false}
+{"reply": "I can't reach the internet right now.", "heard": "Try again.", "for_bot": true}
+{"reply": "I can't reach the internet right now.", "heard": "Is the router up?", "for_bot": true}
+{"reply": "I can't reach the internet right now.", "heard": "When did it go down?", "for_bot": true}
+{"reply": "I can't reach the internet right now.", "heard": "Tell me once it's back.", "for_bot": true}
+{"reply": "I can't reach the internet right now.", "heard": "Is yours working?", "for_bot": false}
+{"reply": "I can't reach the internet right now.", "heard": "Did you pay the bill?", "for_bot": false}
+{"reply": "I can't reach the internet right now.", "heard": "Unplug it and plug it back in, would you?", "for_bot": false}
+{"reply": "I can't reach the internet right now.", "heard": "The neighbors' is down too.", "for_bot": false}
+{"reply": "I can't reach the internet right now.", "heard": "I'll just use my phone.", "for_bot": false}
+{"reply": "Do you want the recipe in cups or grams?", "heard": "Grams, please.", "for_bot": true}
+{"reply": "Do you want the recipe in cups or grams?", "heard": "Cups.", "for_bot": true}
+{"reply": "Do you want the recipe in cups or grams?", "heard": "Both.", "for_bot": true}
+{"reply": "Do you want the recipe in cups or grams?", "heard": "Whatever the original used.", "for_bot": true}
+{"reply": "Do you want the recipe in cups or grams?", "heard": "Where's the measuring cup?", "for_bot": false}
+{"reply": "Do you want the recipe in cups or grams?", "heard": "You're making such a mess.", "for_bot": false}
+{"reply": "Do you want the recipe in cups or grams?", "heard": "Who's coming tonight anyway?", "for_bot": false}
+{"reply": "Do you want the recipe in cups or grams?", "heard": "Taste this.", "for_bot": false}
+{"reply": "Playing rain sounds.", "heard": "Ocean waves instead.", "for_bot": true}
+{"reply": "Playing rain sounds.", "heard": "Stop in thirty minutes.", "for_bot": true}
+{"reply": "Playing rain sounds.", "heard": "Louder.", "for_bot": true}
+{"reply": "Playing rain sounds.", "heard": "Is there one with thunder?", "for_bot": true}
+{"reply": "Playing rain sounds.", "heard": "Are you asleep?", "for_bot": false}
+{"reply": "Playing rain sounds.", "heard": "That makes me want to pee.", "for_bot": false}
+{"reply": "Playing rain sounds.", "heard": "Come to bed.", "for_bot": false}
+{"reply": "Playing rain sounds.", "heard": "Did you set the alarm, honey?", "for_bot": false}
+{"reply": "You finished all your tasks for today.", "heard": "Great, what's on for tomorrow?", "for_bot": true}
+{"reply": "You finished all your tasks for today.", "heard": "Add one more: water the plants.", "for_bot": true}
+{"reply": "You finished all your tasks for today.", "heard": "How many was that?", "for_bot": true}
+{"reply": "You finished all your tasks for today.", "heard": "Clear the list.", "for_bot": true}
+{"reply": "You finished all your tasks for today.", "heard": "Lucky you.", "for_bot": false}
+{"reply": "You finished all your tasks for today.", "heard": "I still have to grade papers.", "for_bot": false}
+{"reply": "You finished all your tasks for today.", "heard": "So can we go now?", "for_bot": false}
+{"reply": "You finished all your tasks for today.", "heard": "Let's celebrate, I'll open a bottle.", "for_bot": false}
+{"reply": "You finished all your tasks for today.", "heard": "You said that an hour ago.", "for_bot": false}
+{"reply": null, "heard": "Turn on the fan.", "for_bot": true}
+{"reply": null, "heard": "What's the exchange rate for the euro?", "for_bot": true}
+{"reply": null, "heard": "Take a note: dentist said six months.", "for_bot": true}
+{"reply": null, "heard": "How do you spell necessary?", "for_bot": true}
+{"reply": null, "heard": "Which version of the kernel am I running?", "for_bot": true}
+{"reply": null, "heard": "Put on something relaxing.", "for_bot": true}
+{"reply": null, "heard": "Do I have anything at five?", "for_bot": true}
+{"reply": null, "heard": "Check my email.", "for_bot": true}
+{"reply": null, "heard": "Summarize this article for me.", "for_bot": true}
+{"reply": null, "heard": "Who was the first person on the moon?", "for_bot": true}
+{"reply": null, "heard": "I swear I left it right here.", "for_bot": false}
+{"reply": null, "heard": "Table four needs the check.", "for_bot": false}
+{"reply": null, "heard": "How long have you two been together?", "for_bot": false}
+{"reply": null, "heard": "Get in the car.", "for_bot": false}
+{"reply": null, "heard": "So that's two lattes and a muffin.", "for_bot": false}
+{"reply": null, "heard": "Would you hold the elevator?", "for_bot": false}
+{"reply": null, "heard": "Your mother and I talked about this.", "for_bot": false}
+{"reply": null, "heard": "No, I haven't seen it yet, don't tell me.", "for_bot": false}
+{"reply": null, "heard": "Let me put you on speaker.", "for_bot": false}
+{"reply": null, "heard": "Try it on, see if it fits.", "for_bot": false}
+{"reply": null, "heard": "What did the vet say?", "for_bot": false}
+{"reply": null, "heard": "He's been like that since Tuesday.", "for_bot": false}
+{"reply": "In Spanish, thank you is gracias.", "heard": "And you're welcome?", "for_bot": true}
+{"reply": "In Spanish, thank you is gracias.", "heard": "How do I answer that?", "for_bot": true}
+{"reply": "In Spanish, thank you is gracias.", "heard": "Now in German.", "for_bot": true}
+{"reply": "In Spanish, thank you is gracias.", "heard": "Teach me five more words.", "for_bot": true}
+{"reply": "In Spanish, thank you is gracias.", "heard": "Gracias, amigo!", "for_bot": false}
+{"reply": "In Spanish, thank you is gracias.", "heard": "Our waiter said that.", "for_bot": false}
+{"reply": "In Spanish, thank you is gracias.", "heard": "You should take a class with me.", "for_bot": false}
+{"reply": "In Spanish, thank you is gracias.", "heard": "How do you say it in your language, Ana?", "for_bot": false}
+{"reply": "The bug is in the parser: the loop skips the last line.", "heard": "Fix it.", "for_bot": true}
+{"reply": "The bug is in the parser: the loop skips the last line.", "heard": "Show me the line.", "for_bot": true}
+{"reply": "The bug is in the parser: the loop skips the last line.", "heard": "Was that always there?", "for_bot": true}
+{"reply": "The bug is in the parser: the loop skips the last line.", "heard": "Write a test for it.", "for_bot": true}
+{"reply": "The bug is in the parser: the loop skips the last line.", "heard": "Which commit added it?", "for_bot": true}
+{"reply": "The bug is in the parser: the loop skips the last line.", "heard": "I told Raj the parser was wrong.", "for_bot": false}
+{"reply": "The bug is in the parser: the loop skips the last line.", "heard": "Do you want to take this one or should I?", "for_bot": false}
+{"reply": "The bug is in the parser: the loop skips the last line.", "heard": "That explains the ticket from yesterday.", "for_bot": false}
+{"reply": "The bug is in the parser: the loop skips the last line.", "heard": "Lunch?", "for_bot": false}
+{"reply": "The bug is in the parser: the loop skips the last line.", "heard": "Okay, moving on to the next item.", "for_bot": false}

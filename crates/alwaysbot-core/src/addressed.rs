@@ -244,6 +244,23 @@ pub fn told_off(heard: &str) -> bool {
 /// its end is what the user answers.
 const MAX_REPLY_CHARS: usize = 400;
 
+/// The bot's last answer as a checking model gets it: trimmed, and only
+/// its end when it is long. `None` when there is none.
+pub fn shortened(last_reply: Option<&str>) -> Option<String> {
+    last_reply
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+        .map(|reply| {
+            let count = reply.chars().count();
+            if count > MAX_REPLY_CHARS {
+                let tail: String = reply.chars().skip(count - MAX_REPLY_CHARS).collect();
+                format!("...{tail}")
+            } else {
+                reply.to_string()
+            }
+        })
+}
+
 /// The question for a model: its instructions and the case. The model is
 /// to answer one word, yes or no (see [`read_answer`]).
 pub fn question(bot_name: &str, last_reply: Option<&str>, heard: &str) -> (String, String) {
@@ -267,18 +284,7 @@ pub fn question(bot_name: &str, last_reply: Option<&str>, heard: &str) -> (Strin
          question {name} just asked, or is a remark not meant for it. Short commands about what it is doing \
          (\"skip this\", \"louder\", \"make it 6\") are for it. Answer with one word: yes or no."
     );
-    let reply = last_reply
-        .map(str::trim)
-        .filter(|r| !r.is_empty())
-        .map(|reply| {
-            let count = reply.chars().count();
-            if count > MAX_REPLY_CHARS {
-                let tail: String = reply.chars().skip(count - MAX_REPLY_CHARS).collect();
-                format!("...{tail}")
-            } else {
-                reply.to_string()
-            }
-        });
+    let reply = shortened(last_reply);
     let user = match reply {
         Some(reply) => format!(
             "{name} last said: \"{reply}\"\nThen the microphone heard: \"{}\"\nWas that said to \

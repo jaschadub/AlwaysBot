@@ -2166,7 +2166,7 @@ pub async fn run(
     let follow_up_checker = config
         .voice
         .check_follow_up
-        .then(|| alwaysbot_brain::addressed::Checker::for_setup(&config.brain, &paths.symbiont()))
+        .then(|| alwaysbot_brain::addressed::Checker::for_setup(config, &paths.symbiont()))
         .flatten();
     let mut checker_warmed: Option<std::time::Instant> = None;
     // Set by the follow-up check when it dropped a line, and how many

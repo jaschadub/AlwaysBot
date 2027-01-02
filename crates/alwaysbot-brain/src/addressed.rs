@@ -10,11 +10,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use alwaysbot_core::addressed;
-use alwaysbot_core::config::{BrainConfig, BrainKind};
+use alwaysbot_core::config::{BrainConfig, BrainKind, Config};
 use alwaysbot_core::reach::Reach;
 use serde_json::{json, Value};
 
 use crate::direct::{api_key, authorize, client_for};
+
+#[cfg(feature = "laya")]
+mod laya;
 
 /// How long a check may take before the rules decide instead. A follow-up
 /// waits this long at worst. `gemma4:e4b` on four CPU cores, no GPU, took
@@ -24,16 +27,130 @@ pub const CHECK_SECONDS: f32 = 3.0;
 /// Loading a model that is not in memory yet can take a while.
 const WARM_SECONDS: u64 = 120;
 
-/// A model that can tell whether a line was meant for the bot.
+/// What can tell whether a line was meant for the bot.
 #[derive(Clone)]
 pub struct Checker {
+    /// Asked first, when there is one.
+    #[cfg(feature = "laya")]
+    laya: Option<laya::Laya>,
+    /// Asked without it, or when it cannot be loaded.
+    server: Option<Server>,
+}
+
+impl Checker {
+    /// The model in `[brain.direct]`, when it runs on this computer or the
+    /// user's own server and has a name. `None` otherwise: what was heard
+    /// in the room is never sent to the cloud to find out.
+    pub fn for_config(brain: &BrainConfig) -> Option<Self> {
+        Server::for_config(brain).map(Self::asking)
+    }
+
+    fn asking(server: Server) -> Self {
+        Self {
+            #[cfg(feature = "laya")]
+            laya: None,
+            server: Some(server),
+        }
+    }
+
+    /// What to ask in this setup: the tuned model in the user's folder
+    /// (`overheard_model`), with a model server behind it, or the server
+    /// alone.
+    pub fn for_setup(config: &Config, symbiont_dir: &Path) -> Option<Self> {
+        let server = Server::for_setup(&config.brain, symbiont_dir);
+        #[cfg(feature = "laya")]
+        {
+            let folder = config.voice.overheard_model.trim();
+            if !folder.is_empty() {
+                let dir = alwaysbot_core::paths::expand_home(folder);
+                return Some(Self {
+                    laya: Some(laya::Laya::at(dir)),
+                    server,
+                });
+            }
+        }
+        server.map(Self::asking)
+    }
+
+    /// The server's model, or the tuned model's folder when there is only
+    /// that.
+    pub fn model(&self) -> String {
+        #[cfg(feature = "laya")]
+        if let Some(laya) = &self.laya {
+            return laya.dir().display().to_string();
+        }
+        self.server
+            .as_ref()
+            .map(|s| s.model().to_string())
+            .unwrap_or_default()
+    }
+
+    /// Asks whether `heard` was said to the bot, after it said `last_reply`.
+    /// `None` when the model did not answer yes or no in time.
+    pub async fn said_to_bot(
+        &self,
+        bot_name: &str,
+        last_reply: Option<&str>,
+        heard: &str,
+    ) -> Result<Option<bool>, String> {
+        #[cfg(feature = "laya")]
+        if let Some(laya) = &self.laya {
+            match laya.said_to_bot(bot_name, last_reply, heard).await {
+                Ok(yes) => return Ok(Some(yes)),
+                Err(e) if self.server.is_none() => return Err(e),
+                Err(_) => {}
+            }
+        }
+        match &self.server {
+            Some(server) => server.said_to_bot(bot_name, last_reply, heard).await,
+            None => Ok(None),
+        }
+    }
+
+    /// Which model will check overheard talk and where it is, for
+    /// `alwaysbot doctor`. `Err` says what is wrong.
+    pub async fn which(&self) -> Result<(String, String), String> {
+        #[cfg(feature = "laya")]
+        if let Some(laya) = &self.laya {
+            return laya
+                .warm()
+                .await
+                .map(|()| ("Laya".to_string(), laya.dir().display().to_string()));
+        }
+        match &self.server {
+            Some(server) => server.which().await,
+            None => Err("no model".to_string()),
+        }
+    }
+
+    /// Loads the model, so the first check does not wait for it, and finds
+    /// out which model answers. Errors are for the debug output only.
+    pub async fn warm(&self) -> Result<(), String> {
+        #[cfg(feature = "laya")]
+        if let Some(laya) = &self.laya {
+            match laya.warm().await {
+                Err(e) if self.server.is_none() => return Err(e),
+                Err(_) => {}
+                ok => return ok,
+            }
+        }
+        match &self.server {
+            Some(server) => server.warm().await,
+            None => Ok(()),
+        }
+    }
+}
+
+/// A model on a model server.
+#[derive(Clone)]
+struct Server {
     client: reqwest::Client,
     url: String,
     model: String,
     api_key: Option<String>,
     /// Another model to ask when this one is not there, and whether it
     /// was needed: a model missing on the server is not asked again.
-    fallback: Option<Box<Checker>>,
+    fallback: Option<Box<Server>>,
     use_fallback: Arc<AtomicBool>,
 }
 
@@ -46,11 +163,9 @@ pub struct Checked {
     pub seconds: f32,
 }
 
-impl Checker {
-    /// The model in `[brain.direct]`, when it runs on this computer or the
-    /// user's own server and has a name. `None` otherwise: what was heard
-    /// in the room is never sent to the cloud to find out.
-    pub fn for_config(brain: &BrainConfig) -> Option<Self> {
+impl Server {
+    /// The model in `[brain.direct]`, never one in the cloud.
+    fn for_config(brain: &BrainConfig) -> Option<Self> {
         let direct = &brain.direct;
         if brain.local_reach() == Reach::Cloud || direct.model.trim().is_empty() {
             return None;
@@ -78,7 +193,7 @@ impl Checker {
     /// the one already loaded, so the check neither waits for a second
     /// model nor pushes the first out of memory. `[brain.direct]` stands
     /// in when it is missing. Never a model in the cloud.
-    pub fn for_setup(brain: &BrainConfig, symbiont_dir: &Path) -> Option<Self> {
+    fn for_setup(brain: &BrainConfig, symbiont_dir: &Path) -> Option<Self> {
         let direct = Self::for_config(brain);
         if brain.kind != BrainKind::Symbiont {
             return direct;
@@ -97,20 +212,15 @@ impl Checker {
     }
 
     /// The model that answers checks now.
-    fn active(&self) -> &Checker {
+    fn active(&self) -> &Server {
         match &self.fallback {
             Some(fallback) if self.use_fallback.load(Ordering::Relaxed) => fallback.active(),
             _ => self,
         }
     }
 
-    pub fn model(&self) -> &str {
+    fn model(&self) -> &str {
         &self.active().model
-    }
-
-    /// Where the model that answers checks is.
-    pub fn url(&self) -> &str {
-        &self.active().url
     }
 
     fn body(&self, system: &str, user: &str, plain: bool) -> Value {
@@ -162,7 +272,7 @@ impl Checker {
 
     /// Asks whether `heard` was said to the bot, after it said `last_reply`.
     /// `None` when the model did not answer yes or no in time.
-    pub async fn said_to_bot(
+    async fn said_to_bot(
         &self,
         bot_name: &str,
         last_reply: Option<&str>,
@@ -224,7 +334,7 @@ impl Checker {
 
     /// Which model will check overheard talk, for `alwaysbot doctor`: the
     /// first in line that its server lists. `Err` says what is wrong.
-    pub async fn which(&self) -> Result<(String, String), String> {
+    async fn which(&self) -> Result<(String, String), String> {
         let mut tried = Vec::new();
         let mut next = Some(self);
         while let Some(checker) = next {
@@ -240,7 +350,7 @@ impl Checker {
 
     /// Loads the model, so the first check does not wait for it, and finds
     /// out which model answers. Errors are for the debug output only.
-    pub async fn warm(&self) -> Result<(), String> {
+    async fn warm(&self) -> Result<(), String> {
         let timeout = Duration::from_secs(WARM_SECONDS);
         self.answer_or_fall_back("Answer yes or no.", "Is this a test?", timeout)
             .await
@@ -287,7 +397,6 @@ pub async fn check(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alwaysbot_core::config::Config;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
@@ -370,6 +479,13 @@ mod tests {
         config.brain
     }
 
+    fn with(brain: &BrainConfig) -> Config {
+        Config {
+            brain: brain.clone(),
+            ..Config::default()
+        }
+    }
+
     const REPLY: &str = "It will be sunny tomorrow in Lisbon.";
 
     #[tokio::test]
@@ -435,7 +551,7 @@ mod tests {
         .unwrap();
         let mut brain = brain_at(&url);
         brain.kind = BrainKind::Symbiont;
-        let checker = Checker::for_setup(&brain, dir.path()).unwrap();
+        let checker = Checker::for_setup(&with(&brain), dir.path()).unwrap();
         assert_eq!(checker.model(), "big");
         checker.warm().await.unwrap();
         assert_eq!(checker.model(), "small");
@@ -446,7 +562,9 @@ mod tests {
         // Another brain: only direct.
         brain.kind = BrainKind::Direct;
         assert_eq!(
-            Checker::for_setup(&brain, dir.path()).unwrap().model(),
+            Checker::for_setup(&with(&brain), dir.path())
+                .unwrap()
+                .model(),
             "small"
         );
     }
@@ -458,5 +576,22 @@ mod tests {
         assert!(Checker::for_config(&config.brain).is_none());
         let config = Config::default();
         assert!(Checker::for_config(&config.brain).is_some());
+    }
+
+    /// A folder without a model in it: the server is asked as before, and
+    /// `alwaysbot doctor` says what is missing.
+    #[cfg(feature = "laya")]
+    #[tokio::test]
+    async fn without_its_files_the_tuned_model_leaves_it_to_the_server() {
+        let (url, _) = model_server("No", false).await;
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = with(&brain_at(&url));
+        config.voice.overheard_model = dir.path().display().to_string();
+        let checker = Checker::for_setup(&config, dir.path()).unwrap();
+        checker.warm().await.unwrap();
+        let checked = check(Some(&checker), "Nova", Some(REPLY), "Who's at the door?").await;
+        assert!(checked.by_model);
+        assert!(!checked.verdict.for_me());
+        assert!(checker.which().await.unwrap_err().contains("question.json"));
     }
 }

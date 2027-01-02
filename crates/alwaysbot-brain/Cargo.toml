@@ -8,6 +8,11 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+# Tells talk meant for the bot from talk in the room with a tuned Laya
+# model (`overheard_model` under `[voice]`), run inside the program.
+laya = ["dep:rten", "dep:rten-tensor", "dep:tokenizers"]
+
 [dependencies]
 alwaysbot-core = { path = "../alwaysbot-core" }
 anyhow.workspace = true
@@ -16,10 +21,13 @@ chrono.workspace = true
 futures-util.workspace = true
 reqwest.workspace = true
 rrule = "0.14"
+rten = { version = "0.28", optional = true }
+rten-tensor = { version = "0.28", optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"], optional = true }
 tokio.workspace = true
 url.workspace = true
 uuid.workspace = true

@@ -915,7 +915,12 @@ async fn check_overheard(report: &mut Report, paths: &Paths, config: &Config) {
         );
         return;
     }
-    let checker = alwaysbot_brain::addressed::Checker::for_setup(&config.brain, &paths.symbiont());
+    if !config.voice.overheard_model.trim().is_empty() && !cfg!(feature = "laya") {
+        report.warn(
+            "voice.overheard_model is set, but this build cannot run it; build with --features laya",
+        );
+    }
+    let checker = alwaysbot_brain::addressed::Checker::for_setup(config, &paths.symbiont());
     let Some(checker) = checker else {
         report.note(
             "talk heard without the wake word is checked by simple rules only: no model on              this computer or your server; set [brain.direct] to a local model for a better check",
