@@ -392,6 +392,29 @@ pub fn summarize(results: &[ItemResult]) -> Summary {
     }
 }
 
+/// How often the words to expect (the bot's name, `voice.words`) were said
+/// and how often they were heard right: (heard, said).
+pub fn expected_words(results: &[ItemResult], words: &[String]) -> (usize, usize) {
+    let count = |text: &[String], word: &[String]| {
+        if word.is_empty() {
+            0
+        } else {
+            text.windows(word.len()).filter(|w| *w == word).count()
+        }
+    };
+    let words: Vec<Vec<String>> = words.iter().map(|w| normalize(w)).collect();
+    let (mut heard, mut said) = (0, 0);
+    for result in results {
+        let (reference, text) = (normalize(&result.reference), normalize(&result.heard));
+        for word in &words {
+            let times = count(&reference, word);
+            said += times;
+            heard += count(&text, word).min(times);
+        }
+    }
+    (heard, said)
+}
+
 fn quantile(values: &mut [f32], q: f32) -> f32 {
     if values.is_empty() {
         return 0.0;
@@ -439,8 +462,15 @@ pub fn normalize(text: &str) -> Vec<String> {
         if token.is_empty() {
             continue;
         }
-        if let Some((hours, minutes)) = token.split_once(':') {
-            if let (Ok(h), Ok(m)) = (hours.parse::<u32>(), minutes.parse::<u32>()) {
+        // Whisper also writes half past three as "3.30".
+        let time = token.split_once(':').or_else(|| {
+            token
+                .split_once('.')
+                .filter(|(_, minutes)| minutes.len() == 2)
+        });
+        if let Some((hours, minutes)) = time {
+            if let (Ok(h @ 0..=24), Ok(m @ 0..=59)) = (hours.parse::<u32>(), minutes.parse::<u32>())
+            {
                 words.extend(number_words(h, false));
                 if m > 0 {
                     if m < 10 {
@@ -580,6 +610,7 @@ mod tests {
             word_errors("Who won in 1986?", "who won in nineteen eighty-six"),
             (0, 6)
         );
+        assert_eq!(word_errors("Call at 3:30.", "Call at 3.30."), (0, 4));
         assert_eq!(word_errors("for 2 hours", "for two hours"), (0, 3));
         assert_eq!(word_errors("Do-not-disturb", "do not disturb"), (0, 3));
     }
@@ -597,6 +628,35 @@ mod tests {
         );
         assert_eq!(word_errors("hello", ""), (1, 1));
         assert_eq!(word_errors("", ""), (0, 0));
+    }
+
+    #[test]
+    fn counts_expected_words_heard_right() {
+        let result = |reference: &str, heard: &str| ItemResult {
+            name: String::new(),
+            reference: reference.to_string(),
+            heard: heard.to_string(),
+            errors: 0,
+            words: 0,
+            wait: 0.0,
+            cut_short: false,
+            recognize: 0.0,
+            to_text: 0.0,
+            quick: false,
+            audio: 0.0,
+        };
+        let results = [
+            result("Pixel, stop.", "pixel stop"),
+            result(
+                "Pixel, open Home Assistant.",
+                "Pickle, open Home Assistant.",
+            ),
+            // Heard but not said does not count.
+            result("Yes, go ahead.", "Yes, Pixel, go ahead."),
+        ];
+        let words = ["Pixel".to_string(), "Home Assistant".to_string()];
+        assert_eq!(expected_words(&results, &words), (2, 3));
+        assert_eq!(expected_words(&results, &[String::new()]), (0, 0));
     }
 
     fn level(value: f32, seconds: f32) -> Vec<f32> {

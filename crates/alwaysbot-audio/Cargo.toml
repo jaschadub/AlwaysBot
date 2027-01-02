@@ -19,6 +19,9 @@ wake-rustpotter = ["dep:rustpotter-ng"]
 echo-cancel = ["dep:sonora"]
 # Speech recognition with whisper.cpp.
 stt-whisper = ["dep:whisper-rs"]
+# Speech recognition with TinyASR, only to compare it with Whisper in
+# `alwaysbot hearing-bench`; the app does not use it.
+stt-tinyasr = ["stt-whisper", "dep:tinyasr"]
 
 [dependencies]
 alwaysbot-core = { path = "../alwaysbot-core" }
@@ -36,6 +39,8 @@ tempfile.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 whisper-rs = { version = "0.14", optional = true }
+# A copy of the source; see VENDORED.md there.
+tinyasr = { path = "../../vendor/tinyasr", optional = true }
 earshot = "2"
 
 # Only non-Windows builds redirect the audio libraries' stderr.

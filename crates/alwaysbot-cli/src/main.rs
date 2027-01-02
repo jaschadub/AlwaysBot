@@ -88,7 +88,7 @@ enum HearingBenchAction {
     Run {
         /// Folder of recordings; `hearing-bench` in AlwaysBot's folder by default
         dir: Option<PathBuf>,
-        /// Whisper model files to compare; the configured one by default
+        /// Whisper or TinyASR (.tzf) model files to compare; the configured one by default
         #[arg(long = "model")]
         models: Vec<PathBuf>,
         /// Use Whisper's own settings instead of the tuned ones, to compare

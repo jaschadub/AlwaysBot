@@ -8,6 +8,8 @@ members = [
     "crates/alwaysbot-desktop",
     "crates/alwaysbot-layer",
 ]
+# Someone else's code, kept as it is.
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.4.0-rc.4"

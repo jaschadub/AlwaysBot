@@ -7,3 +7,7 @@ The built-in characters in characters/ were drawn by Jascha Wanger. The
 robot is under Apache-2.0; the cat and Ferris are released under CC0 1.0.
 Ferris is drawn after the original Ferris the crab by Karen Rustad Tölva
 (https://rustacean.net), released under CC0 1.0.
+
+vendor/tinyasr is a copy of TinyASR by Dmytro Karaush
+(https://github.com/dkaraush/tinyasr), under the Apache License 2.0. It is
+not part of the released programs.

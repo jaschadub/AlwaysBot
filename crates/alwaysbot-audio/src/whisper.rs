@@ -90,7 +90,7 @@ pub struct WhisperTranscriber {
 }
 
 /// Default thread count: every processor, at most eight; more rarely helps.
-fn default_threads() -> i32 {
+pub(crate) fn default_threads() -> i32 {
     std::thread::available_parallelism()
         .map_or(4, |n| n.get().min(8))
         .try_into()

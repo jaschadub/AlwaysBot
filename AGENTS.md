@@ -22,6 +22,7 @@ open source under Apache-2.0 and the repository is public.
 | `crates/alwaysbot-cli` | The `alwaysbot` command line, including the terminal face (`face.rs`). |
 | `crates/alwaysbot-desktop` | The face as a desktop window (Tauri v2). `engine.rs` is the toolkit-free loop; `ui/` is plain HTML, CSS and JavaScript with no build step. Pet mode: `pet.rs` (window and loop), `desk.rs` (where other windows are), `ui/pet.*`. |
 | `crates/alwaysbot-layer` | Native window calls: puts the pet's window on a Wayland overlay layer through the gtk-layer-shell C library, loaded at run time, and on a Mac reads where the other windows are from Core Graphics. The only crate allowed `unsafe`. |
+| `vendor/tinyasr` | Unchanged copy of TinyASR (Apache-2.0, `VENDORED.md`), built only with `--features tinyasr` so `hearing-bench` can compare it with Whisper. Not part of the workspace or the app. |
 | `symbiont/` | The agent, tool manifests and policy presets installed into the user's Symbiont project. |
 | `docs/` | User documentation, one page per subject, linked from the README and published at docs.alwaysbot.org (`zensical.toml`, `.github/workflows/docs.yml`); screenshots in `docs/images/`. |
 | `packaging/` | What the release workflow uses: the Arch package, Windows settings, and the apt, rpm and pacman repositories served at docs.alwaysbot.org/packages (`repository/README.md`). |

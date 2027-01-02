@@ -12,6 +12,10 @@ repository.workspace = true
 name = "alwaysbot"
 path = "src/main.rs"
 
+[features]
+# Lets `hearing-bench` also measure TinyASR models (.tzf).
+tinyasr = ["alwaysbot-audio/stt-tinyasr"]
+
 [dependencies]
 serde_json.workspace = true
 alwaysbot-audio = { path = "../alwaysbot-audio" }

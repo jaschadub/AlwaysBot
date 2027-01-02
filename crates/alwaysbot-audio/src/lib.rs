@@ -40,6 +40,8 @@ pub mod system;
 pub mod talkover;
 #[doc(hidden)]
 pub mod testing;
+#[cfg(feature = "stt-tinyasr")]
+pub mod tinyasr;
 mod vad;
 #[cfg(feature = "wake-rustpotter")]
 pub mod wake;

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use alwaysbot_audio::bench::{self, ItemResult, Summary};
 use alwaysbot_audio::whisper::{WhisperOptions, WhisperTranscriber};
-use alwaysbot_audio::RecorderSettings;
+use alwaysbot_audio::{RecorderSettings, Transcriber};
 use alwaysbot_core::Config;
 use anyhow::{bail, Context, Result};
 
@@ -85,19 +85,20 @@ pub fn run(paths: &Paths, config: &Config, options: RunOptions) -> Result<()> {
     if !whisper.prompt.is_empty() {
         println!("Words to expect: \"{}\"", whisper.prompt);
     }
+    // Counted in every run, also with other words to expect or none.
+    let expected = word_list(&alwaysbot_core::hearing::prompt(config));
     let mut rows = Vec::new();
     for model in &models {
         let loaded = std::time::Instant::now();
-        let mut transcriber =
-            WhisperTranscriber::load_with(model, &voice.language, whisper.clone())
-                .with_context(|| format!("could not load {}", model.display()))?;
+        let mut transcriber = load(model, &voice.language, &whisper)
+            .with_context(|| format!("could not load {}", model.display()))?;
         let load_seconds = loaded.elapsed().as_secs_f32();
         let name = model_name(model);
         println!("\n{name} (loaded in {load_seconds:.1} s)");
         let results = bench::run(
             &items,
             settings,
-            &mut transcriber,
+            transcriber.as_mut(),
             bench::BenchMode {
                 whole: options.whole,
                 voice_detector: !options.loudness_only,
@@ -119,12 +120,67 @@ pub fn run(paths: &Paths, config: &Config, options: RunOptions) -> Result<()> {
         println!();
         let summary = bench::summarize(&results);
         print_summary(&summary);
-        rows.push((name, summary));
+        let names = bench::expected_words(&results, &expected);
+        if names.1 > 0 {
+            println!(
+                "  the bot's name and your own words: {} of {} heard right",
+                names.0, names.1
+            );
+        }
+        rows.push((name, summary, names));
     }
     if rows.len() > 1 {
         println!("\n{}", table(&rows));
     }
     Ok(())
+}
+
+/// A TinyASR model (`.tzf`) or, for anything else, a Whisper one.
+fn load(model: &Path, language: &str, whisper: &WhisperOptions) -> Result<Box<dyn Transcriber>> {
+    let name = model_name(model);
+    if name.ends_with(".tzf.gz") {
+        bail!("unpack it first: gunzip {}", model.display());
+    }
+    if name.ends_with(".tzf") {
+        return load_tinyasr(model, language, whisper);
+    }
+    Ok(Box::new(WhisperTranscriber::load_with(
+        model,
+        language,
+        whisper.clone(),
+    )?))
+}
+
+#[cfg(feature = "tinyasr")]
+fn load_tinyasr(
+    model: &Path,
+    language: &str,
+    whisper: &WhisperOptions,
+) -> Result<Box<dyn Transcriber>> {
+    Ok(Box::new(
+        alwaysbot_audio::tinyasr::TinyAsrTranscriber::load(
+            model,
+            language,
+            whisper.threads,
+            word_list(&whisper.prompt),
+        )?,
+    ))
+}
+
+#[cfg(not(feature = "tinyasr"))]
+fn load_tinyasr(_: &Path, _: &str, _: &WhisperOptions) -> Result<Box<dyn Transcriber>> {
+    bail!("this is a TinyASR model, and this alwaysbot was built without `--features tinyasr`")
+}
+
+/// The words in a prompt such as "Pixel, Hyprland."
+fn word_list(prompt: &str) -> Vec<String> {
+    prompt
+        .trim()
+        .trim_end_matches('.')
+        .split(',')
+        .map(|word| word.trim().to_string())
+        .filter(|word| !word.is_empty())
+        .collect()
 }
 
 fn model_name(model: &Path) -> String {
@@ -173,18 +229,19 @@ fn print_summary(summary: &Summary) {
     );
 }
 
-fn table(rows: &[(String, Summary)]) -> String {
+fn table(rows: &[(String, Summary, (usize, usize))]) -> String {
     let mut out = format!(
-        "{:<32} {:>7} {:>6} {:>5} {:>9} {:>9} {:>9}\n",
-        "model", "wrong%", "right%", "cut", "recog ms", "p90 ms", "to text"
+        "{:<32} {:>7} {:>6} {:>5} {:>7} {:>9} {:>9} {:>9}\n",
+        "model", "wrong%", "right%", "cut", "names", "recog ms", "p90 ms", "to text"
     );
-    for (name, s) in rows {
+    for (name, s, (heard, said)) in rows {
         out.push_str(&format!(
-            "{:<32} {:>7.1} {:>6.0} {:>5} {:>9.0} {:>9.0} {:>8.2}s\n",
+            "{:<32} {:>7.1} {:>6.0} {:>5} {:>7} {:>9.0} {:>9.0} {:>8.2}s\n",
             name,
             s.word_error_rate * 100.0,
             s.exact * 100.0,
             s.cut_short,
+            format!("{heard}/{said}"),
             s.median_recognize * 1000.0,
             s.p90_recognize * 1000.0,
             s.median_to_text

@@ -425,4 +425,35 @@ alwaysbot hearing-bench run         # words wrong and timings
 alwaysbot hearing-bench run --model <file> --model <file>   # compare models
 ```
 
+The `names` column counts how often the bot's name and your `voice.words`
+were heard right. Set `voice.words` before recording, and each of the first
+six gets a sentence of its own.
+
+#### Comparing TinyASR
+
+[TinyASR](https://github.com/dkaraush/tinyasr) is a small, fast speech
+recognizer that `hearing-bench` can measure beside Whisper. It is only for
+comparing: the bot itself always listens with Whisper. It is not in the
+released packages, so you need a copy of the source to run it. Get the
+model for English, Russian and Ukrainian, and the voice detector it needs
+beside it:
+
+```sh
+cd ~/.config/alwaysbot/models
+curl -LO https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/en-ru-uk.tzf.gz
+curl -LO https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/silero_vad.onnx.gz
+gunzip en-ru-uk.tzf.gz silero_vad.onnx.gz
+```
+
+Then, in the AlwaysBot source folder:
+
+```sh
+cargo run --release --locked -p alwaysbot --features tinyasr -- hearing-bench run \
+  --model ~/.config/alwaysbot/models/ggml-base.en.bin \
+  --model ~/.config/alwaysbot/models/en-ru-uk.tzf
+```
+
+`--threads` and `--prompt` work for both; `--set` and `--untuned` change
+only Whisper.
+
 `ALWAYSBOT_TIMING=1` prints how long each step of a turn takes.
